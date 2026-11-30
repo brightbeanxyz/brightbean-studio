@@ -327,6 +327,29 @@ class ResolvePublishCredentialsTest(SimpleTestCase):
 
         self.assertEqual(credentials["ig_user_id"], "17841400000000000")
 
+    @patch("apps.publisher.engine.resolve_platform_credentials", return_value={"client_id": "id"})
+    def test_google_business_credentials_include_connected_location(self, _mock_resolve):
+        account = MagicMock()
+        account.platform = "google_business"
+        account.account_platform_id = "locations/456"
+        account.workspace.organization_id = "org-1"
+
+        credentials = _resolve_publish_credentials(account)
+
+        self.assertEqual(credentials["location_id"], "locations/456")
+
+    @patch("apps.publisher.engine.resolve_platform_credentials", return_value={"client_id": "id"})
+    def test_google_business_account_without_a_location_adds_none(self, _mock_resolve):
+        # An account connected before it had a location stores "accounts/123".
+        account = MagicMock()
+        account.platform = "google_business"
+        account.account_platform_id = "accounts/123"
+        account.workspace.organization_id = "org-1"
+
+        credentials = _resolve_publish_credentials(account)
+
+        self.assertNotIn("location_id", credentials)
+
     @patch("apps.common.validators.is_safe_url", return_value=True)
     @patch("apps.publisher.engine.resolve_platform_credentials", return_value={})
     def test_bluesky_safe_pds_url_is_injected(self, _mock_resolve, _mock_is_safe_url):

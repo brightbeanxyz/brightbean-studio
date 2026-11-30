@@ -105,6 +105,9 @@ def _resolve_publish_credentials(account):
             )
     elif platform == "facebook":
         credentials["page_id"] = account.account_platform_id
+    elif platform == "google_business" and account.account_platform_id.startswith("locations/"):
+        # Post to the location that was connected, not the first one listed.
+        credentials["location_id"] = account.account_platform_id
     elif platform in ("instagram", "instagram_login"):
         credentials["ig_user_id"] = account.account_platform_id
         if platform == "instagram":
