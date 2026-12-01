@@ -61,6 +61,36 @@
 
     <!-- Message body + thread -->
     <div class="flex-1 {% if message.social_account.platform == 'youtube' %}min-h-0{% endif %} overflow-y-auto px-5 py-4">
+        {% if dm_conversation %}
+        <!-- Full DM conversation (all inbound messages + our replies) -->
+        <div class="flex items-center gap-2 mb-3">
+            <span class="badge-pill badge-type">Direct Message</span>
+            {% if dm_inbound_count > 1 %}
+            <span class="text-[11px] text-stone-400">{{ dm_inbound_count }} messages in this conversation</span>
+            {% endif %}
+        </div>
+        <div id="inbox-thread" class="space-y-3">
+            {% for item_type, item, timestamp in thread %}
+            {% if item_type == "inbound" %}
+            <div class="bg-stone-50 rounded-xl p-4 border border-stone-100">
+                <div class="flex items-center gap-2 mb-2">
+                    <span class="text-[11px] text-stone-400" title="{{ item.received_at|date:'N j, Y g:i A' }}">{{ item.received_at|timesince }} ago</span>
+                </div>
+                <p class="text-[14px] text-stone-800 leading-relaxed whitespace-pre-wrap">{{ item.body }}</p>
+                {% if item.extra.is_deleted %}
+                <p class="text-sm text-stone-500">This message was deleted by its sender.</p>
+                {% elif item.extra.is_unsupported %}
+                <p class="text-sm text-stone-500">This message contains media Instagram cannot provide.</p>
+                {% endif %}
+            </div>
+            {% elif item_type == "reply" %}
+            {% include "inbox/partials/_reply_item.html" with reply=item %}
+            {% elif item_type == "note" %}
+            {% include "inbox/partials/_note_item.html" with note=item %}
+            {% endif %}
+            {% endfor %}
+        </div>
+        {% else %}
         <!-- Original message -->
         <div class="bg-stone-50 rounded-xl p-4 mb-4 border border-stone-100">
             <div class="flex items-center gap-2 mb-2">
@@ -104,6 +134,7 @@
             {% endif %}
             {% endfor %}
         </div>
+        {% endif %}
 
         <!-- Child messages (thread replies from platform) -->
         {% for child in child_messages %}
