@@ -5,7 +5,16 @@
 
 {% block extra_head %}
 <style>
-    .inbox-detail-full { margin: -1.5rem; height: calc(100% + 3rem); }
+    .inbox-detail-full {
+        margin: -1.5rem; height: calc(100% + 3rem);
+        display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+    }
+    :has(> .inbox-detail-full) { overflow: hidden !important; min-height: 0; }
+    .inbox-panel-root {
+        flex: 1 1 auto; min-height: 0; height: 100%;
+        display: flex; flex-direction: column; overflow: hidden;
+    }
+    #inbox-detail-panel { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
     .badge-pill {
         display: inline-flex; align-items: center; gap: 3px;
         font-size: 10px; font-weight: 600; padding: 2px 7px;
@@ -58,4 +67,33 @@
         {% include "inbox/partials/_message_panel.html" %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script nonce="{{ request.csp_nonce }}">
+function inboxScrollConversationToLatest() {
+    const scroll = document.getElementById('inbox-conversation-scroll');
+    const end = document.getElementById('inbox-thread-end');
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    if (end && typeof end.scrollIntoView === 'function') {
+        end.scrollIntoView({ block: 'end', inline: 'nearest' });
+    }
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+}
+function inboxScheduleScrollToLatest() {
+    requestAnimationFrame(function () {
+        inboxScrollConversationToLatest();
+        setTimeout(inboxScrollConversationToLatest, 50);
+        setTimeout(inboxScrollConversationToLatest, 200);
+    });
+}
+document.addEventListener('DOMContentLoaded', inboxScheduleScrollToLatest);
+document.body.addEventListener('htmx:afterSettle', function (evt) {
+    const t = evt.detail && evt.detail.target;
+    if (!t) return;
+    if (t.id === 'inbox-detail-panel' || t.id === 'inbox-thread' || t.id === 'inbox-conversation-scroll') {
+        inboxScheduleScrollToLatest();
+    }
+});
+</script>
 {% endblock %}
