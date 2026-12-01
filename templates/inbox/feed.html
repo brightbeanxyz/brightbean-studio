@@ -5,10 +5,13 @@
 
 {% block extra_head %}
 <style>
-    /* Inbox-specific layout: remove parent padding, fill height */
+    /* Inbox-specific layout: remove parent padding, fill height.
+       Keep the flex height chain intact (overflow:hidden) so the DM thread
+       is the scrollport — otherwise the outer <main> scrolls and the
+       conversation never reaches the latest message. */
     .inbox-shell { margin: -0.75rem; display: flex; flex-direction: column; height: calc(100% + 1.5rem); }
-    .inbox-shell { overflow: hidden; }
-    :has(> .inbox-shell) { overflow: visible !important; }
+    .inbox-shell { overflow: hidden; min-height: 0; }
+    :has(> .inbox-shell) { overflow: hidden !important; min-height: 0; }
     @media (min-width: 640px) {
         .inbox-shell { margin: -1rem; height: calc(100% + 2rem); }
     }
@@ -18,12 +21,13 @@
 
     /* Split panel */
     .inbox-split { display: flex; flex: 1; min-height: 0; }
-    .inbox-list-pane { width: 100%; border-right: none; display: flex; flex-direction: column; }
-    .inbox-detail-pane { display: none; flex-direction: column; overflow: hidden; }
+    .inbox-list-pane { width: 100%; border-right: none; display: flex; flex-direction: column; min-height: 0; }
+    .inbox-detail-pane { display: none; flex-direction: column; overflow: hidden; min-height: 0; }
+    .inbox-panel-root { flex: 1 1 auto; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 
     @media (min-width: 768px) {
         .inbox-list-pane { width: 40%; min-width: 320px; border-right: 1px solid var(--border); }
-        .inbox-detail-pane { display: flex; flex: 1; }
+        .inbox-detail-pane { display: flex; flex: 1; min-height: 0; }
         /* On desktop, always show both panels regardless of Alpine state */
         .inbox-list-pane[data-mobile-hidden] { display: flex; }
         .inbox-detail-pane[data-mobile-visible] { display: flex; }
@@ -218,6 +222,37 @@
 
 {% block extra_js %}
 <script nonce="{{ request.csp_nonce }}">
+function inboxScrollConversationToLatest() {
+    const scroll = document.getElementById('inbox-conversation-scroll');
+    const end = document.getElementById('inbox-thread-end');
+    if (scroll) {
+        scroll.scrollTop = scroll.scrollHeight;
+    }
+    if (end && typeof end.scrollIntoView === 'function') {
+        end.scrollIntoView({ block: 'end', inline: 'nearest' });
+    }
+    if (scroll) {
+        scroll.scrollTop = scroll.scrollHeight;
+    }
+}
+
+function inboxScheduleScrollToLatest() {
+    requestAnimationFrame(() => {
+        inboxScrollConversationToLatest();
+        setTimeout(inboxScrollConversationToLatest, 50);
+        setTimeout(inboxScrollConversationToLatest, 200);
+    });
+}
+
+/* Listen outside Alpine so scroll still runs if init() is delayed. */
+document.body.addEventListener('htmx:afterSettle', (evt) => {
+    const t = evt.detail && evt.detail.target;
+    if (!t) return;
+    if (t.id === 'inbox-detail-panel' || t.id === 'inbox-thread' || t.id === 'inbox-conversation-scroll') {
+        inboxScheduleScrollToLatest();
+    }
+});
+
 function inboxController() {
     return {
         activePanel: 'list',
@@ -267,8 +302,11 @@ function inboxController() {
         },
 
         selectMessage(id, url) {
-            /* Load detail panel via HTMX */
-            htmx.ajax('GET', url, { target: '#inbox-detail-panel', swap: 'innerHTML' });
+            /* Load detail panel via HTMX; afterSettle scrolls to latest */
+            const req = htmx.ajax('GET', url, { target: '#inbox-detail-panel', swap: 'innerHTML' });
+            if (req && typeof req.then === 'function') {
+                req.then(() => inboxScheduleScrollToLatest());
+            }
             /* Highlight active row */
             document.querySelectorAll('.inbox-row').forEach(el => el.classList.remove('is-active'));
             const row = document.getElementById('msg-' + id);

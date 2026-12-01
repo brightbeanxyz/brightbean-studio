@@ -1,5 +1,5 @@
 {% load humanize %}
-<div class="flex flex-col h-full">
+<div class="inbox-panel-root flex flex-col h-full min-h-0 overflow-hidden">
     <!-- Message header -->
     <div class="px-5 py-4 border-b border-stone-100 flex-shrink-0">
         <div class="flex {% if message.social_account.platform == 'youtube' %}flex-col sm:flex-row{% endif %} items-start justify-between gap-4">
@@ -59,8 +59,10 @@
         </div>
     </div>
 
-    <!-- Message body + thread -->
-    <div class="flex-1 {% if message.social_account.platform == 'youtube' %}min-h-0{% endif %} overflow-y-auto px-5 py-4">
+    <!-- Message body + thread (min-h-0 so flex child can scroll; stick to latest on open) -->
+    <div id="inbox-conversation-scroll"
+         class="flex-1 min-h-0 overflow-y-auto px-5 py-4"
+         data-scroll-latest="1">
         <!-- Original message -->
         <div class="bg-stone-50 rounded-xl p-4 mb-4 border border-stone-100">
             <div class="flex items-center gap-2 mb-2">
@@ -115,6 +117,7 @@
             <p class="text-[13px] text-stone-600 leading-relaxed">{{ child.body }}</p>
         </div>
         {% endfor %}
+        <div id="inbox-thread-end" aria-hidden="true"></div>
     </div>
 
     <!-- Reply composer (pinned to bottom) -->
