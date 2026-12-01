@@ -1,6 +1,6 @@
 {% load humanize %}
 <div id="msg-{{ message.id }}"
-     class="inbox-row {% if message.status == 'unread' %}is-unread{% endif %}"
+     class="inbox-row {% if message.list_status_unread or message.status == 'unread' %}is-unread{% endif %}"
      @click="selectMessage('{{ message.id }}', '{% url 'inbox:message_detail' workspace_id=workspace.id message_id=message.id %}')"
      role="button"
      tabindex="0">
@@ -44,6 +44,9 @@
         <div class="flex items-center gap-1.5 mt-1.5">
             <!-- Type badge -->
             <span class="badge-pill badge-type">{{ message.get_message_type_display }}</span>
+            {% if message.dm_thread_count|default:1 > 1 %}
+            <span class="badge-pill" style="background: var(--surface-2); color: var(--text-muted);" title="Messages in this conversation">{{ message.dm_thread_count }} msgs</span>
+            {% endif %}
             <!-- Status badge -->
             <span class="badge-pill badge-status-{{ message.status }}">{{ message.get_status_display }}</span>
             <!-- Sentiment badge -->

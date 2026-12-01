@@ -17,6 +17,13 @@ from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 
 from . import services as inbox_services
+from .conversations import (
+    build_dm_conversation_thread,
+    collapse_dm_feed,
+    dm_thread_queryset,
+    latest_dm_in_thread,
+    sync_dm_thread_status,
+)
 from .forms import (
     AssignForm,
     BulkActionForm,
@@ -47,6 +54,33 @@ def _detail_context(workspace, message, *, actor=None):
     team_members = WorkspaceMembership.objects.filter(
         workspace=workspace,
     ).select_related("user")
+    child_messages = InboxMessage.objects.filter(parent_message=message).select_related("social_account")
+
+    # DMs: one conversation = all inbound messages from the same peer, plus
+    # replies/notes attached to any of them.
+    if message.message_type == InboxMessage.MessageType.DM:
+        thread, draft_replies, inbound = build_dm_conversation_thread(message)
+        reply_target = latest_dm_in_thread(message)
+        return {
+            "workspace": workspace,
+            "message": reply_target,
+            "thread": thread,
+            "draft_replies": draft_replies,
+            "child_messages": child_messages,
+            "sla_config": sla_config,
+            "saved_replies": saved_replies,
+            "team_members": team_members,
+            "reply_form": ReplyForm(),
+            "note_form": InternalNoteForm(),
+            "status_choices": InboxMessage.Status.choices,
+            "attachments": reply_target.attachments,
+            "reply_eligibility": inbox_services.reply_eligibility(
+                reply_target, origin="web_inbox", actor=actor
+            ),
+            "dm_conversation": True,
+            "dm_inbound_count": len(inbound),
+        }
+
     replies = list(message.replies.select_related("author"))
     notes = list(message.internal_notes.select_related("author"))
     # Sent replies sit in the chronological thread; drafts (and failed
@@ -57,7 +91,6 @@ def _detail_context(workspace, message, *, actor=None):
         [("reply", r, r.sent_at or r.created_at) for r in sent_replies] + [("note", n, n.created_at) for n in notes],
         key=lambda x: x[2],
     )
-    child_messages = InboxMessage.objects.filter(parent_message=message).select_related("social_account")
     return {
         "workspace": workspace,
         "message": message,
@@ -72,6 +105,8 @@ def _detail_context(workspace, message, *, actor=None):
         "status_choices": InboxMessage.Status.choices,
         "attachments": message.attachments,
         "reply_eligibility": inbox_services.reply_eligibility(message, origin="web_inbox", actor=actor),
+        "dm_conversation": False,
+        "dm_inbound_count": 1,
     }
 
 
@@ -144,7 +179,10 @@ def inbox_feed(request, workspace_id):
     if q:
         qs = qs.filter(Q(body__icontains=q) | Q(sender_name__icontains=q) | Q(sender_handle__icontains=q))
 
-    messages = qs[:MESSAGES_PER_PAGE]
+    # Fetch a wider window so DM peers can collapse into one conversation row
+    # without losing older messages that belong with a newer peer activity.
+    raw_messages = list(qs[: MESSAGES_PER_PAGE * 4])
+    messages = collapse_dm_feed(raw_messages, limit=MESSAGES_PER_PAGE)
 
     # SLA config for countdown display
     sla_config = InboxSLAConfig.objects.filter(workspace=workspace, is_active=True).first()
@@ -199,8 +237,13 @@ def message_detail(request, workspace_id, message_id):
         workspace=workspace,
     )
 
-    # Mark as read → open
-    if message.status == InboxMessage.Status.UNREAD:
+    # Mark conversation as read → open (all DMs from this peer, or just this row)
+    if message.message_type == InboxMessage.MessageType.DM:
+        dm_thread_queryset(message).filter(status=InboxMessage.Status.UNREAD).update(
+            status=InboxMessage.Status.OPEN
+        )
+        message.refresh_from_db()
+    elif message.status == InboxMessage.Status.UNREAD:
         message.status = InboxMessage.Status.OPEN
         message.save(update_fields=["status"])
 
@@ -393,6 +436,8 @@ def assign_message(request, workspace_id, message_id):
         message.assigned_to = None
 
     message.save(update_fields=["assigned_to"])
+    if message.message_type == InboxMessage.MessageType.DM:
+        dm_thread_queryset(message).exclude(pk=message.pk).update(assigned_to=message.assigned_to)
 
     # Notify the assignee
     if message.assigned_to and message.assigned_to != request.user:
@@ -428,6 +473,8 @@ def change_status(request, workspace_id, message_id):
 
     message.status = form.cleaned_data["status"]
     message.save(update_fields=["status"])
+    if message.message_type == InboxMessage.MessageType.DM:
+        sync_dm_thread_status(message, message.status)
 
     context = _detail_context(workspace, message, actor=request.user)
     return render(request, "inbox/partials/_message_panel.html", context)
