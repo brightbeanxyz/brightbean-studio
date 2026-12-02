@@ -519,6 +519,9 @@ _GOOGLE_CREDENTIALS = {
     "client_id": env("PLATFORM_GOOGLE_CLIENT_ID", default=""),
     "client_secret": env("PLATFORM_GOOGLE_CLIENT_SECRET", default=""),
 }
+BOXAPI_API_KEY = env("BOXAPI_API_KEY", default="")
+BOXAPI_WEBHOOK_SECRET = env("BOXAPI_WEBHOOK_SECRET", default="")
+
 _INSTAGRAM_LOGIN_CREDENTIALS = {
     "app_id": env("PLATFORM_INSTAGRAM_APP_ID", default=""),
     "app_secret": env("PLATFORM_INSTAGRAM_APP_SECRET", default=""),

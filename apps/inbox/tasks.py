@@ -328,6 +328,10 @@ class InboxSyncEngine:
 
     def _sync_account(self, account, *, quota_cache=None, spend=None, budget=None):
         """Sync messages for a single social account."""
+        from .boxapi import PLATFORM as BOXAPI_PLATFORM
+
+        if account.platform == BOXAPI_PLATFORM:
+            return
         from apps.publisher.engine import _resolve_publish_credentials
 
         if self._poll_is_too_soon(account):
