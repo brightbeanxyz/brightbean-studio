@@ -1,3 +1,4 @@
+{% load i18n %}
 {% if render_tab_counts_oob %}{% include "calendar/partials/_tab_counts_oob.html" %}{% endif %}
 {% comment %}
 Approvals tab for the Publish page — one row per post, matching the approved design.
@@ -73,7 +74,7 @@ tear down the toast.
                 <textarea id="bulk-reject-comment" name="comment" x-model="bulkReason" rows="3" placeholder="Reason for rejection…"
                           class="w-full px-3 py-2 text-[0.875rem] border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-200 focus:border-transparent resize-none"></textarea>
                 <div class="flex justify-end gap-2 mt-4">
-                    <button @click="rejectOpen = false" class="px-4 py-2 text-[0.8125rem] font-medium text-stone-600 hover:bg-stone-100 rounded-full">Cancel</button>
+                    <button @click="rejectOpen = false" class="px-4 py-2 text-[0.8125rem] font-medium text-stone-600 hover:bg-stone-100 rounded-full">{% translate "Cancel" %}</button>
                     <button hx-post="{% url 'approvals:bulk_action' workspace_id=workspace.id %}"
                             hx-include="[name='post_ids'], #bulk-reject-comment" hx-vals='{"action": "reject"}' hx-swap="none"
                             :disabled="!bulkReason.trim()"

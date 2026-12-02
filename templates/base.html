@@ -14,6 +14,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="{% static 'favicon/apple-touch-icon.png' %}">
     <link rel="manifest" href="{% static 'favicon/site.webmanifest' %}">
     <link rel="stylesheet" href="{% static 'css/dist/styles.css' %}">
+    {% if current_language == "fa" %}<link rel="stylesheet" href="{% static 'css/persian.css' %}">{% endif %}
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
     <script nonce="{{ request.csp_nonce }}">
         // Set sidebar state class on <html> before first paint to prevent flash
@@ -352,7 +353,7 @@
                         {% endif %}
                     </a>
                     {% empty %}
-                    <p class="px-3 py-2 text-sm text-stone-400">No workspaces</p>
+                    <p class="px-3 py-2 text-sm text-stone-400">{% translate "No workspaces" %}</p>
                     {% endfor %}
                     {% if can_create_workspace %}
                     <div class="border-t border-stone-100 mt-1 pt-1">
@@ -361,7 +362,7 @@
                             <div class="w-7 h-7 rounded-md flex items-center justify-center border border-dashed border-stone-300 flex-shrink-0">
                                 <svg class="w-3.5 h-3.5 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
                             </div>
-                            <span>Create workspace</span>
+                            <span>{% translate "Create workspace" %}</span>
                         </button>
                     </div>
                     {% endif %}
@@ -372,7 +373,7 @@
                             <div class="w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0">
                                 <svg class="w-4 h-4 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.32 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
                             </div>
-                            <span>Workspace settings</span>
+                            <span>{% translate "Workspace settings" %}</span>
                         </a>
                     </div>
                     {% endif %}
@@ -389,7 +390,7 @@
                             class="btn-brand w-full flex items-center justify-center gap-1.5 text-sm py-2 cursor-pointer"
                             :style="sidebarCollapsed ? 'padding-left:1.15rem;padding-right:1.15rem' : ''">
                         <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-                        <span class="sidebar-new-label" x-show="!sidebarCollapsed">New</span>
+                        <span class="sidebar-new-label" x-show="!sidebarCollapsed">{% translate "New" %}</span>
                     </button>
 
                     <!-- Dropdown -->
@@ -407,8 +408,8 @@
                                 <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                             </div>
                             <div>
-                                <div class="text-sm font-semibold text-stone-800">Post</div>
-                                <div class="text-xs text-stone-500">Publish content to a channel</div>
+                                <div class="text-sm font-semibold text-stone-800">{% translate "Post" %}</div>
+                                <div class="text-xs text-stone-500">{% translate "Publish content to a channel" %}</div>
                             </div>
                         </a>
                         <button type="button" @click="openCreateModal()"
@@ -417,8 +418,8 @@
                                 <svg class="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
                             </div>
                             <div class="text-left">
-                                <div class="text-sm font-semibold text-stone-800">Idea</div>
-                                <div class="text-xs text-stone-500">Capture a content idea</div>
+                                <div class="text-sm font-semibold text-stone-800">{% translate "Idea" %}</div>
+                                <div class="text-xs text-stone-500">{% translate "Capture a content idea" %}</div>
                             </div>
                         </button>
                     </div>
@@ -446,7 +447,7 @@
 
                                 <!-- Header -->
                                 <div class="idea-modal-header">
-                                    <h2 class="text-lg font-semibold" style="color: var(--text-primary);">Create Idea</h2>
+                                    <h2 class="text-lg font-semibold" style="color: var(--text-primary);">{% translate "Create Idea" %}</h2>
                                     <div class="flex items-center gap-2">
                                         <!-- Column selector dropdown -->
                                         <div class="relative" @click.away="createGroupDropdownOpen = false">
@@ -471,7 +472,7 @@
                                         <div class="relative" @click.away="createTagDropdownOpen = false">
                                             <button type="button" class="idea-pill-btn" @click="createTagDropdownOpen = !createTagDropdownOpen; createGroupDropdownOpen = false; if(createTagDropdownOpen) $nextTick(() => $refs.sidebarCreateTagSearchInput.focus())">
                                                 <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                                                <span>Tags</span>
+                                                <span>{% translate "Tags" %}</span>
                                                 <span x-show="createSelectedTags.length" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-white" style="background: var(--primary);" x-text="createSelectedTags.length"></span>
                                                 <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
                                             </button>
@@ -492,7 +493,7 @@
                                                     </label>
                                                 </template>
                                                 <template x-if="!createTagSearch.trim() && !allTags.length">
-                                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">No tags yet. Type to create one.</div>
+                                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">{% translate "No tags yet. Type to create one." %}</div>
                                                 </template>
                                                 <template x-if="createTagSearch.trim() && !filteredCreateTags.includes(createTagSearch.trim())">
                                                     <div class="border-t" style="border-color: var(--border); margin-top: 2px; padding-top: 2px;">
@@ -507,7 +508,7 @@
                                                     <button type="button" @click="createTagDropdownOpen = false; showCreateTagModal = true; newTagName = createTagSearch; createTagSearch = ''; $nextTick(() => $refs.sidebarNewTagNameInput.focus())"
                                                             class="flex items-center gap-2 w-full px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-50 rounded-md cursor-pointer transition-colors">
                                                         <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                                                        Create new tag
+                                                        {% translate "Create new tag" %}
                                                     </button>
                                                 </div>
                                             </div>
@@ -558,7 +559,7 @@
                                              @drop.prevent="_mediaDragOver = false; _handleMediaDrop($event)">
                                             <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                                             <span x-show="!createMediaAssets.length">Drag &amp; drop</span>
-                                            <span x-show="createMediaAssets.length">Add another file</span>
+                                            <span x-show="createMediaAssets.length">{% translate "Add another file" %}</span>
                                             <span>or <strong style="color: var(--primary); cursor: pointer;">select a file</strong></span>
                                         </div>
                                     </div>
@@ -600,14 +601,14 @@
                                     <button type="button" @click="closeCreateModal()"
                                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full transition-colors cursor-pointer"
                                             style="background: var(--neutral-100); color: var(--text-primary);">
-                                        Cancel
+                                        {% translate "Cancel" %}
                                     </button>
                                     <button type="submit"
                                             :disabled="createMediaUploadCount > 0 || isCreateSaving"
                                             :class="(createMediaUploadCount > 0 || isCreateSaving) && 'opacity-50 cursor-not-allowed'"
                                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full transition-colors cursor-pointer"
                                             style="background: var(--neutral-100); color: var(--text-primary);">
-                                        Save Idea
+                                        {% translate "Save Idea" %}
                                     </button>
                                 </div>
                             </form>
@@ -616,7 +617,7 @@
                     <div x-show="showCreateTagModal" x-cloak class="fixed inset-0 z-[220] flex items-center justify-center" @keydown.escape.window="closeCreateTagModal()">
                         <div class="fixed inset-0 bg-black/30" @click="closeCreateTagModal()"></div>
                         <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 p-6" @click.stop>
-                            <h3 class="text-base font-semibold text-stone-800 mb-4">Create new tag</h3>
+                            <h3 class="text-base font-semibold text-stone-800 mb-4">{% translate "Create new tag" %}</h3>
                             <input type="text" x-ref="sidebarNewTagNameInput" x-model="newTagName"
                                    @keydown.enter.prevent="createTagFromModal()"
                                    class="w-full text-sm px-3 py-2.5 rounded-xl border border-stone-200 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all"
@@ -624,7 +625,7 @@
                             <div class="flex justify-end gap-2 mt-4">
                                 <button type="button" @click="closeCreateTagModal()"
                                         class="px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors">
-                                    Cancel
+                                    {% translate "Cancel" %}
                                 </button>
                                 <button type="button"
                                         @click="createTagFromModal()"
@@ -646,11 +647,11 @@
                 {% if request.workspace %}
                 <a href="{% url 'calendar:calendar' workspace_id=request.workspace.id %}" class="mb-1 sidebar-nav-item {% if request.resolver_match.url_name == 'calendar' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                    <span class="sidebar-nav-label">Publish</span>
+                    <span class="sidebar-nav-label">{% translate "Publish" %}</span>
                 </a>
                 <a href="{% url 'composer:create_landing' workspace_id=request.workspace.id %}" class="mb-1 sidebar-nav-item {% if request.resolver_match.url_name == 'create_landing' or request.resolver_match.url_name == 'compose' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 00-4 12.73V16a1 1 0 001 1h6a1 1 0 001-1v-1.27A7 7 0 0012 2z"/><path d="M9 18h6"/><path d="M10 22h4"/><path d="M10 8.5c0 1.5 2 2.5 2 4"/><path d="M14 8.5c0 1.5-2 2.5-2 4"/></svg>
-                    <span class="sidebar-nav-label">Create Idea</span>
+                    <span class="sidebar-nav-label">{% translate "Create Idea" %}</span>
                 </a>                
                 <a href="{% url 'inbox:feed' workspace_id=request.workspace.id %}" class="mb-1 sidebar-nav-item {% if request.resolver_match.app_name == 'inbox' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
@@ -661,14 +662,14 @@
 
                 <a href="{% url 'notifications:list' %}" class="mb-1 sidebar-nav-item {% if request.resolver_match.url_name == 'list' and request.resolver_match.app_name == 'notifications' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-                    <span class="sidebar-nav-label">Notifications</span>
+                    <span class="sidebar-nav-label">{% translate "Notifications" %}</span>
                 </a>
 
                 {% if request.workspace %}
                 {% if analytics_enabled_platforms and sidebar_can_view_analytics %}
                 <a href="{% url 'analytics:index' workspace_id=request.workspace.id %}" class="mb-1 sidebar-nav-item {% if request.resolver_match.app_name == 'analytics' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 12l4-4 4 4 6-6"/></svg>
-                    <span class="sidebar-nav-label">Analytics</span>
+                    <span class="sidebar-nav-label">{% translate "Analytics" %}</span>
                 </a>
                 {% endif %}
                 {% endif %}
@@ -685,7 +686,7 @@
                 <a href="{% url 'intelligence:playground' org_id=request.org.id %}"
                    class="mb-1 sidebar-nav-item {% if request.resolver_match.app_name == 'intelligence' %}active{% endif %}">
                     <svg class="flex-shrink-0" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 13.41 13.41 7.76 16.24 10.59 10.59 16.24 7.76"/></svg>
-                    <span class="sidebar-nav-label">Intelligence</span>
+                    <span class="sidebar-nav-label">{% translate "Intelligence" %}</span>
                 </a>
                 {% endif %}
 
@@ -693,7 +694,7 @@
                 {% if sidebar_channels or sidebar_unhealthy_channels %}
                 <!-- Channels -->
                 <div class="group flex items-center justify-between mt-3.5 sidebar-section-label-wrap">
-                    <div class="sidebar-section-label" style="padding-top:0">Channels</div>
+                    <div class="sidebar-section-label" style="padding-top:0">{% translate "Channels" %}</div>
                     <a href="{% url 'social_accounts:connect' workspace_id=request.workspace.id %}"
                        class="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-stone-400 hover:text-stone-600 transition-all mr-2 sidebar-nav-label"
                        title="Connect a channel">
@@ -745,7 +746,7 @@
                     <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=request.workspace.id account_id=channel.id %}" class="sidebar-nav-label">
                         {% csrf_token %}
                         <button type="submit" class="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold text-orange-700 bg-orange-50 rounded-full hover:bg-orange-100 transition-colors cursor-pointer" title="Reconnect {{ channel.account_name|default:channel.account_handle }}">
-                            Reconnect
+                            {% translate "Reconnect" %}
                         </button>
                     </form>
                 </div>
@@ -754,7 +755,7 @@
                 <!-- Connect channels (hidden when collapsed) -->
                 {% if sidebar_connectable_platforms %}
                 <div class="sidebar-connect-channels" x-show="!sidebarCollapsed">
-                <div class="sidebar-section-label">Connect channels</div>
+                <div class="sidebar-section-label">{% translate "Connect channels" %}</div>
                 {% for platform_key, platform_label in sidebar_connectable_platforms|slice:":3" %}
                 <a href="{% url 'social_accounts:connect' workspace_id=request.workspace.id %}" class="sidebar-nav-item">
                     <div class="relative flex-shrink-0">
@@ -777,7 +778,7 @@
                     <div class="w-4 h-4 flex items-center justify-center flex-shrink-0 rounded-lg bg-stone-100">
                         <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     </div>
-                    <span class="sidebar-nav-label">More channels</span>
+                    <span class="sidebar-nav-label">{% translate "More channels" %}</span>
                 </a>
                 </div>
                 {% endif %}
@@ -847,23 +848,14 @@
                         <p class="text-sm font-semibold text-stone-900 mt-1">{{ request.org.name|default:"My Organization" }}</p>
                     </div>
 
-                    <form action="{% url 'set_language' %}" method="post" class="flex flex-wrap items-center gap-2 border-t border-stone-100 px-4 py-2.5 text-sm">
-                        {% csrf_token %}
-                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                        <label for="ui-language">{% translate "Language" %}</label>
-                        <select id="ui-language" name="language" class="min-w-0 rounded-md border border-stone-200 bg-white px-2 py-1">
-                            <option value="fa" lang="fa" {% if current_language == "fa" %}selected{% endif %}>فارسی</option>
-                            <option value="en" lang="en" {% if current_language == "en" %}selected{% endif %}>English</option>
-                        </select>
-                        <button type="submit" class="rounded-md border border-stone-200 px-2 py-1 hover:bg-stone-100">{% translate "Apply" %}</button>
-                    </form>
+                    {% include "partials/_language_selector.html" with placement="menu" %}
 
                     <!-- Manage Team button -->
                     <div class="px-4 pb-3">
                         <a href="{% url 'members:list' %}"
                            class="w-full flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-black/[0.04] transition-colors">
                             <svg class="w-4 h-4 text-stone-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
-                            Manage Team
+                            {% translate "Manage Team" %}
                         </a>
                     </div>
 
@@ -872,7 +864,7 @@
                         <a href="{% url 'accounts:settings' %}"
                            class="flex items-center gap-3 px-4 py-2.5 text-sm text-stone-700 hover:bg-black/[0.04] transition-colors">
                             <svg class="w-4 h-4 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
-                            Settings
+                            {% translate "Settings" %}
                         </a>
                     </div>
 
@@ -881,7 +873,7 @@
                         <a href="{% url 'accounts:logout' %}"
                            class="flex items-center gap-3 px-4 py-2.5 text-sm text-stone-700 hover:bg-black/[0.04] transition-colors">
                             <svg class="w-4 h-4 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                            Log out
+                            {% translate "Log out" %}
                         </a>
                     </div>
                 </div>
@@ -941,8 +933,9 @@
     {% include "onboarding/partials/_checklist.html" %}
 
     {% else %}
-    <main class="auth-bg min-h-screen flex items-center justify-center py-12 px-4" style="font-family: var(--font-body);">
+    <main class="auth-bg min-h-screen flex flex-col items-center justify-center gap-4 py-12 px-4" style="font-family: var(--font-body);">
         {% block auth_content %}{% endblock %}
+        {% include "partials/_language_selector.html" with placement="auth" %}
     </main>
     {% endif %}
 
@@ -1416,7 +1409,7 @@
                  x-transition:leave-start="opacity-100 scale-100"
                  x-transition:leave-end="opacity-0 scale-95"
                  @keydown.escape.window="createWsOpen = false">
-                <h3 class="text-base font-semibold text-stone-900 mb-4">Create workspace</h3>
+                <h3 class="text-base font-semibold text-stone-900 mb-4">{% translate "Create workspace" %}</h3>
                 <form method="post" action="{% url 'workspaces:create' %}">
                     {% csrf_token %}
                     <input type="text" name="name" x-ref="newWsName" required placeholder="Workspace name"
@@ -1424,7 +1417,7 @@
                     <div class="flex justify-end gap-2">
                         <button type="button" @click="createWsOpen = false"
                                 class="px-4 py-2 text-sm font-medium text-stone-600 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors cursor-pointer">
-                            Cancel
+                            {% translate "Cancel" %}
                         </button>
                         <button type="submit"
                                 class="btn-brand px-4 py-2 text-sm cursor-pointer">

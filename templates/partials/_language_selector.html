@@ -1,0 +1,11 @@
+{% load i18n %}
+<form action="{% url 'set_language' %}" method="post" class="flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <label for="ui-language-{{ placement }}">{% translate "Language" %}</label>
+    <select id="ui-language-{{ placement }}" name="language" class="min-w-0 rounded-md border border-stone-200 bg-white px-2 py-1">
+        <option value="fa" lang="fa" {% if current_language == "fa" %}selected{% endif %}>فارسی</option>
+        <option value="en" lang="en" {% if current_language == "en" %}selected{% endif %}>English</option>
+    </select>
+    <button type="submit" class="rounded-md border border-stone-200 px-2 py-1 hover:bg-stone-100">{% translate "Apply" %}</button>
+</form>

@@ -1,0 +1,10 @@
+:root:lang(fa) {
+    --font-body: Vazirmatn, Vazir, Tahoma, "Segoe UI", sans-serif;
+    --font-display: var(--font-body);
+    --font-sans: var(--font-body);
+    --notification-filter-arrow-position: left 8px center;
+}
+
+:root:lang(fa) body {
+    font-family: var(--font-body);
+}

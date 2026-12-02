@@ -1,3 +1,4 @@
+{% load i18n %}
 {% comment %}
 Delete-post confirmation modal for the Publish list tabs.
 Listens for the `open-delete-modal` window event (detail: postId, accountId),
@@ -38,7 +39,7 @@ Expects context: workspace, csrf_token.
                 <div class="flex gap-3">
                     <button @click="showDeleteModal = false"
                             class="flex-1 px-4 py-2 text-sm font-semibold text-stone-700 bg-stone-100 rounded-full hover:bg-stone-200 transition-colors cursor-pointer">
-                        Cancel
+                        {% translate "Cancel" %}
                     </button>
                     <button :disabled="deleting"
                             @click="

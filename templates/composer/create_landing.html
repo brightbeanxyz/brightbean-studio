@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load static %}
 
-{% block title %}Create - {{ workspace.name }} - Brightbean{% endblock %}
+{% block title %}{% translate "Create" %} - {{ workspace.name }} - Brightbean{% endblock %}
 
 {% comment %}Header is rendered inside the content block to avoid overlap with the -m-6 layout{% endcomment %}
 
@@ -441,7 +442,7 @@
                 <button @click="tagFilterOpen = !tagFilterOpen; if(tagFilterOpen) $nextTick(() => $refs.tagFilterSearchInput.focus())"
                         class="flex items-center gap-1.5 px-3 py-1.5 mb-2 text-xs font-semibold text-stone-500 border border-stone-200 rounded-lg hover:bg-stone-50 transition-all duration-150 cursor-pointer">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                    Tags
+                    {% translate "Tags" %}
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                 </button>
                 <div x-show="tagFilterOpen" @click.away="tagFilterOpen = false" x-cloak
@@ -474,7 +475,7 @@
                         <button type="button" @click="tagFilterOpen = false; showCreateTagModal = true; newTagName = tagFilterSearch; tagFilterSearch = ''; $nextTick(() => $refs.newTagNameInput.focus())"
                                 class="flex items-center gap-2 w-full px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-50 rounded-md cursor-pointer transition-colors">
                             <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                            Create new tag
+                            {% translate "Create new tag" %}
                         </button>
                     </div>
                 </div>
@@ -483,7 +484,7 @@
                 <div x-show="showCreateTagModal" x-cloak class="fixed inset-0 z-[200] flex items-center justify-center" @keydown.escape.window="showCreateTagModal = false">
                     <div class="fixed inset-0 bg-black/30" @click="showCreateTagModal = false"></div>
                     <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 p-6" @click.stop>
-                        <h3 class="text-base font-semibold text-stone-800 mb-4">Create new tag</h3>
+                        <h3 class="text-base font-semibold text-stone-800 mb-4">{% translate "Create new tag" %}</h3>
                         <input type="text" x-ref="newTagNameInput" x-model="newTagName"
                                @keydown.enter.prevent="if(newTagName.trim()) { _persistTag(newTagName.trim()); if(!allTags.includes(newTagName.trim())) { allTags.push(newTagName.trim()); allTags.sort(); } showCreateTagModal = false; newTagName = ''; }"
                                class="w-full text-sm px-3 py-2.5 rounded-xl border border-stone-200 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all"
@@ -491,7 +492,7 @@
                         <div class="flex justify-end gap-2 mt-4">
                             <button type="button" @click="showCreateTagModal = false; newTagName = ''"
                                     class="px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors">
-                                Cancel
+                                {% translate "Cancel" %}
                             </button>
                             <button type="button"
                                     @click="if(newTagName.trim()) { _persistTag(newTagName.trim()); if(!allTags.includes(newTagName.trim())) { allTags.push(newTagName.trim()); allTags.sort(); } showCreateTagModal = false; newTagName = ''; }"
@@ -608,7 +609,7 @@
                         <div class="relative" @click.away="createTagDropdownOpen = false">
                             <button type="button" class="idea-pill-btn" @click="createTagDropdownOpen = !createTagDropdownOpen; createGroupDropdownOpen = false; if(createTagDropdownOpen) $nextTick(() => $refs.createTagSearchInput.focus())">
                                 <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                                <span>Tags</span>
+                                <span>{% translate "Tags" %}</span>
                                 <span x-show="createSelectedTags.length" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-white" style="background: var(--primary);" x-text="createSelectedTags.length"></span>
                                 <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
                             </button>
@@ -631,7 +632,7 @@
                                     </label>
                                 </template>
                                 <template x-if="!createTagSearch.trim() && !allTags.length">
-                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">No tags yet. Type to create one.</div>
+                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">{% translate "No tags yet. Type to create one." %}</div>
                                 </template>
                                 <!-- Create new tag -->
                                 <template x-if="createTagSearch.trim() && !filteredCreateTags.includes(createTagSearch.trim())">
@@ -647,7 +648,7 @@
                                     <button type="button" @click="openIdeaCreateTagModal('create')"
                                             class="flex items-center gap-2 w-full px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-50 rounded-md cursor-pointer transition-colors">
                                         <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                                        Create new tag
+                                        {% translate "Create new tag" %}
                                     </button>
                                 </div>
                             </div>
@@ -698,7 +699,7 @@
                              @drop.prevent="_mediaDragOver = false; _handleMediaDrop($event)">
                             <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                             <span x-show="!createMediaAssets.length">Drag &amp; drop</span>
-                            <span x-show="createMediaAssets.length">Add another file</span>
+                            <span x-show="createMediaAssets.length">{% translate "Add another file" %}</span>
                             <span>or <strong style="color: var(--primary); cursor: pointer;">select a file</strong></span>
                         </div>
                     </div>
@@ -742,14 +743,14 @@
                             :class="(createMediaUploadCount > 0 || isCreateSaving) && 'opacity-50 cursor-not-allowed'"
                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full cursor-pointer"
                             style="background: var(--neutral-100); color: var(--text-primary);">
-                        Create Post
+                        {% translate "Create Post" %}
                     </button>
                     <button type="submit"
                             :disabled="createMediaUploadCount > 0 || isCreateSaving"
                             :class="(createMediaUploadCount > 0 || isCreateSaving) && 'opacity-50 cursor-not-allowed'"
                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full cursor-pointer"
                             style="background: var(--neutral-100); color: var(--text-primary);">
-                        Save Idea
+                        {% translate "Save Idea" %}
                     </button>
                 </div>
             </form>
@@ -805,7 +806,7 @@
                         <div class="relative" @click.away="editTagDropdownOpen = false">
                             <button type="button" class="idea-pill-btn" @click="editTagDropdownOpen = !editTagDropdownOpen; editGroupDropdownOpen = false; if(editTagDropdownOpen) $nextTick(() => $refs.editTagSearchInput.focus())">
                                 <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                                <span>Tags</span>
+                                <span>{% translate "Tags" %}</span>
                                 <span x-show="editSelectedTags.length" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-white" style="background: var(--primary);" x-text="editSelectedTags.length"></span>
                                 <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
                             </button>
@@ -828,7 +829,7 @@
                                     </label>
                                 </template>
                                 <template x-if="!editTagSearch.trim() && !allTags.length">
-                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">No tags yet. Type to create one.</div>
+                                    <div class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">{% translate "No tags yet. Type to create one." %}</div>
                                 </template>
                                 <!-- Create new tag -->
                                 <template x-if="editTagSearch.trim() && !filteredEditTags.includes(editTagSearch.trim())">
@@ -844,7 +845,7 @@
                                     <button type="button" @click="openIdeaCreateTagModal('edit')"
                                             class="flex items-center gap-2 w-full px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-50 rounded-md cursor-pointer transition-colors">
                                         <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
-                                        Create new tag
+                                        {% translate "Create new tag" %}
                                     </button>
                                 </div>
                             </div>
@@ -898,7 +899,7 @@
                              @drop.prevent="_editMediaDragOver = false; _handleEditMediaDrop($event)">
                             <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                             <span x-show="!editMediaAssets.length">Drag &amp; drop</span>
-                            <span x-show="editMediaAssets.length">Add another file</span>
+                            <span x-show="editMediaAssets.length">{% translate "Add another file" %}</span>
                             <span>or <strong style="color: var(--primary); cursor: pointer;">select a file</strong></span>
                         </div>
                     </div>
@@ -917,14 +918,14 @@
                             :class="(editMediaUploadCount > 0 || isEditSaving) && 'opacity-50 cursor-not-allowed'"
                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full cursor-pointer"
                             style="background: var(--neutral-100); color: var(--text-primary);">
-                        Create Post
+                        {% translate "Create Post" %}
                     </button>
                     <button type="submit"
                             :disabled="editMediaUploadCount > 0 || isEditSaving"
                             :class="(editMediaUploadCount > 0 || isEditSaving) && 'opacity-50 cursor-not-allowed'"
                             class="btn-neutral px-5 py-2 text-sm font-medium rounded-full cursor-pointer"
                             style="background: var(--neutral-100); color: var(--text-primary);">
-                        Save Idea
+                        {% translate "Save Idea" %}
                     </button>
                 </div>
             </form>
@@ -968,7 +969,7 @@
                     <button type="button"
                             @click="showDeleteIdeaConfirm = false"
                             class="flex-1 px-4 py-2.5 text-sm font-medium rounded-full border border-stone-200 text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer">
-                        Cancel
+                        {% translate "Cancel" %}
                     </button>
                     <button type="button"
                             @click="
@@ -996,7 +997,7 @@
         <div x-show="showIdeaCreateTagModal" x-cloak class="fixed inset-0 z-[220] flex items-center justify-center" @keydown.escape.window="closeIdeaCreateTagModal()">
             <div class="fixed inset-0 bg-black/30" @click="closeIdeaCreateTagModal()"></div>
             <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 p-6" @click.stop>
-                <h3 class="text-base font-semibold text-stone-800 mb-4">Create new tag</h3>
+                <h3 class="text-base font-semibold text-stone-800 mb-4">{% translate "Create new tag" %}</h3>
                 <input type="text" x-ref="ideaNewTagNameInput" x-model="newIdeaTagName"
                        @keydown.enter.prevent="createIdeaTagFromModal()"
                        class="w-full text-sm px-3 py-2.5 rounded-xl border border-stone-200 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all"
@@ -1004,7 +1005,7 @@
                 <div class="flex justify-end gap-2 mt-4">
                     <button type="button" @click="closeIdeaCreateTagModal()"
                             class="px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 rounded-lg cursor-pointer transition-colors">
-                        Cancel
+                        {% translate "Cancel" %}
                     </button>
                     <button type="button"
                             @click="createIdeaTagFromModal()"

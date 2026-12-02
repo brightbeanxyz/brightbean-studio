@@ -1,3 +1,4 @@
+{% load i18n %}
 {% if render_tab_counts_oob %}{% include "calendar/partials/_tab_counts_oob.html" %}{% endif %}
 {% comment %}
 Drafts tab partial for the Publish page.
@@ -97,7 +98,7 @@ Shows all draft platform posts in a table. Loaded via HTMX into #tab-content.
         <a href="{% url 'composer:compose' workspace_id=workspace.id %}"
            class="inline-flex items-center gap-1.5 px-5 py-1.5 text-sm font-semibold text-orange-600 bg-orange-50 border border-orange-200 rounded-full hover:bg-orange-100 hover:border-orange-300 active:bg-orange-100 transition-all duration-150">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Create Post
+            {% translate "Create Post" %}
         </a>
     </div>
     {% endif %}

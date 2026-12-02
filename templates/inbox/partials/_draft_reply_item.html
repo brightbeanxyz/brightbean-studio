@@ -3,7 +3,7 @@
 <div class="rounded-lg border px-3 py-2.5 {% if draft.status == 'failed' %}border-red-200 bg-red-50{% else %}border-stone-200 bg-stone-50{% endif %}">
     <div class="flex items-center gap-2 mb-1">
         {% if draft.status == 'failed' %}
-        <span class="badge-pill" style="background: #fee2e2; color: #b91c1c;">Failed</span>
+        <span class="badge-pill" style="background: #fee2e2; color: #b91c1c;">{% translate "Failed" %}</span>
         {% else %}
         <span class="badge-pill" style="background: var(--surface-2); color: var(--stone-600, #57534e);">{% translate "Draft" %}</span>
         {% endif %}
@@ -28,7 +28,7 @@
                 hx-swap="innerHTML"
                 hx-confirm="Discard this draft reply?"
                 class="inline-flex items-center gap-1 px-3 py-1 text-[11px] font-medium text-stone-500 hover:text-stone-700 rounded-full border border-stone-200 hover:bg-stone-50 transition-all">
-            Discard
+            {% translate "Discard" %}
         </button>
     </div>
 </div>
