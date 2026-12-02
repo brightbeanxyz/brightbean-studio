@@ -2,12 +2,14 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
 from apps.credentials.models import resolve_platform_credentials
 from providers.meta_messaging import META_DM_PLATFORMS, enabled, message_timestamp, resolve_recipient_id
 
+from .boxapi import PLATFORM as BOXAPI_PLATFORM
 from .models import InboxMessage
 
 WEB_INBOX = "web_inbox"
@@ -41,6 +43,19 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
         "human_agent": False,
     }
     account = message.social_account
+    if account.platform == BOXAPI_PLATFORM:
+        if account.needs_reconnect or account.token_expires_within(timedelta()) or not settings.BOXAPI_API_KEY:
+            result.update(can_send=False, reason="Reconnect the Instagram account in BoxAPI.")
+        elif not settings.BOXAPI_WEBHOOK_SECRET:
+            result.update(can_send=False, reason="Configure the BoxAPI webhook to receive delivery confirmations.")
+        elif message.message_type == "dm":
+            timestamp = verified_timestamp(message.extra, message.received_at)
+            now = now or timezone.now()
+            if not recipient_id(message) or not timestamp or not now - timedelta(hours=24) < timestamp <= now:
+                result.update(can_send=False, reason="Wait for a new Instagram message before replying.")
+        elif message.message_type != "comment":
+            result.update(can_send=False, reason="BoxAPI replies are available for direct messages and comments.")
+        return result
     if message.message_type != "dm" or account.platform not in META_DM_PLATFORMS:
         return result
     result.update(can_send=False, window="unavailable")

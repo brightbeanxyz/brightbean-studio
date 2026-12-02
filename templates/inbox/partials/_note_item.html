@@ -1,3 +1,4 @@
+{% load i18n %}
 {% load humanize %}
 <div class="flex gap-2.5 items-start">
     <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0" style="background: var(--warning-50); color: var(--warning-700);">
@@ -7,10 +8,10 @@
         <div class="bg-amber-50 border border-amber-200 rounded-xl rounded-tl-sm px-3.5 py-2.5">
             <div class="flex items-center gap-2 mb-1">
                 <span class="text-[12px] font-semibold text-amber-900">{{ note.author.get_short_name|default:note.author.email }}</span>
-                <span class="badge-pill" style="background: var(--warning-50); color: var(--warning-700); border: 1px solid rgba(234,179,8,0.2);">Internal</span>
-                <span class="text-[11px] text-stone-400 ml-auto">{{ note.created_at|timesince }} ago</span>
+                <span class="badge-pill" style="background: var(--warning-50); color: var(--warning-700); border: 1px solid rgba(234,179,8,0.2);">{% translate "Internal" %}</span>
+                <span class="text-[11px] text-stone-400 ms-auto">{{ note.created_at|timesince }} ago</span>
             </div>
-            <p class="text-[13px] text-amber-900 leading-relaxed whitespace-pre-wrap">{{ note.body }}</p>
+            <p dir="auto" class="text-[13px] text-amber-900 leading-relaxed whitespace-pre-wrap">{{ note.body }}</p>
         </div>
     </div>
 </div>

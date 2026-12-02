@@ -1,0 +1,705 @@
+msgid ""
+msgstr ""
+"Language: fa\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: templates/base.html:853
+msgid "Language"
+msgstr "زبان"
+
+#: templates/base.html:858
+msgid "Apply"
+msgstr "اعمال"
+
+#: templates/inbox/feed.html:5
+#: templates/inbox/feed.html:133
+#: templates/inbox/message_detail.html:5
+msgid "Inbox"
+msgstr "صندوق پیام‌ها"
+
+#: templates/base.html:657
+msgid "Social Inbox"
+msgstr "صندوق پیام‌های شبکه‌های اجتماعی"
+
+#: templates/inbox/message_detail.html:55
+msgid "Back to Inbox"
+msgstr "بازگشت به صندوق پیام‌ها"
+
+#: templates/base.html:897
+msgid "Toggle menu"
+msgstr "باز یا بسته کردن منو"
+
+#: templates/inbox/partials/_reply_composer.html:90
+msgid "Send reply"
+msgstr "ارسال پاسخ"
+
+#: templates/inbox/partials/_reply_composer.html:10
+msgid "Pending replies"
+msgstr "پاسخ‌های در انتظار ارسال"
+
+#: templates/inbox/partials/_reply_composer.html:22
+#: templates/inbox/partials/_reply_item.html:10
+msgid "Reply"
+msgstr "پاسخ"
+
+#: templates/inbox/partials/_reply_composer.html:27
+msgid "Internal Note"
+msgstr "یادداشت داخلی"
+
+#: templates/inbox/feed.html:160
+#: templates/inbox/partials/_reply_composer.html:36
+#: templates/inbox/saved_replies.html:4
+#: templates/inbox/saved_replies.html:16
+msgid "Saved Replies"
+msgstr "پاسخ‌های ذخیره‌شده"
+
+#: templates/inbox/partials/_reply_composer.html:66
+msgid "Write a reply..."
+msgstr "پاسخی بنویسید…"
+
+#: templates/inbox/partials/_reply_composer.html:83
+msgid "Save as draft"
+msgstr "ذخیره به‌عنوان پیش‌نویس"
+
+#: templates/inbox/partials/_reply_composer.html:106
+msgid "Add an internal note (only visible to your team)..."
+msgstr "یادداشت داخلی بنویسید (فقط اعضای تیم شما آن را می‌بینند)…"
+
+#: templates/inbox/partials/_reply_composer.html:114
+msgid "Add Note"
+msgstr "افزودن یادداشت"
+
+#: templates/inbox/partials/_filter_bar.html:11
+msgid "Search messages..."
+msgstr "جست‌وجوی پیام‌ها…"
+
+#: templates/inbox/partials/_filter_bar.html:26
+msgid "All platforms"
+msgstr "همهٔ پلتفرم‌ها"
+
+#: templates/inbox/partials/_filter_bar.html:38
+msgid "All types"
+msgstr "همهٔ انواع پیام"
+
+#: templates/inbox/partials/_filter_bar.html:39
+msgid "Comments"
+msgstr "کامنت‌ها"
+
+#: templates/inbox/partials/_filter_bar.html:40
+msgid "Mentions"
+msgstr "منشن‌ها"
+
+#: templates/inbox/partials/_filter_bar.html:41
+msgid "DMs"
+msgstr "پیام‌های خصوصی"
+
+#: templates/inbox/partials/_filter_bar.html:42
+msgid "Reviews"
+msgstr "نقدها"
+
+#: templates/inbox/partials/_filter_bar.html:51
+msgid "All statuses"
+msgstr "همهٔ وضعیت‌ها"
+
+#: templates/inbox/partials/_filter_bar.html:52
+msgid "Unread"
+msgstr "خوانده‌نشده"
+
+#: templates/inbox/partials/_filter_bar.html:53
+msgid "Open"
+msgstr "باز"
+
+#: templates/inbox/partials/_filter_bar.html:54
+msgid "Resolved"
+msgstr "رسیدگی‌شده"
+
+#: templates/inbox/partials/_filter_bar.html:55
+msgid "Archived"
+msgstr "بایگانی‌شده"
+
+#: templates/inbox/partials/_filter_bar.html:64
+msgid "All sentiment"
+msgstr "همهٔ لحن‌ها"
+
+#: templates/inbox/partials/_filter_bar.html:65
+msgid "Positive"
+msgstr "مثبت"
+
+#: templates/inbox/partials/_filter_bar.html:66
+msgid "Neutral"
+msgstr "خنثی"
+
+#: templates/inbox/partials/_filter_bar.html:67
+msgid "Negative"
+msgstr "منفی"
+
+#: templates/inbox/partials/_empty_state.html:9
+msgid "Your inbox is empty"
+msgstr "صندوق پیام‌ها خالی است"
+
+#: templates/inbox/partials/_empty_state.html:13
+msgid "Comments, mentions, and DMs from your connected accounts will appear here."
+msgstr "کامنت‌ها، منشن‌ها و دایرکت‌های حساب‌های متصل اینجا نمایش داده می‌شوند."
+
+#: templates/inbox/partials/_empty_state.html:17
+msgid "Connect your social accounts to start receiving messages in your inbox."
+msgstr "برای دریافت پیام‌ها، حساب‌های شبکه‌های اجتماعی خود را متصل کنید."
+
+#: templates/inbox/partials/_empty_state.html:22
+msgid "Connect Accounts"
+msgstr "اتصال حساب‌ها"
+
+#: templates/inbox/partials/_empty_state.html:28
+msgid "No messages match your current filters."
+msgstr "هیچ پیامی با فیلترهای فعلی مطابقت ندارد."
+
+#: templates/inbox/partials/_empty_state.html:31
+msgid "Clear all filters"
+msgstr "پاک‌کردن همهٔ فیلترها"
+
+#: templates/inbox/partials/_draft_reply_item.html:8
+msgid "Draft"
+msgstr "پیش‌نویس"
+
+#: templates/inbox/partials/_reply_composer.html:71
+msgid "Reply preview"
+msgstr "پیش‌نمایش پاسخ"
+
+msgid "Log in"
+msgstr "ورود"
+
+msgid "Welcome back"
+msgstr "خوش برگشتید"
+
+msgid "Log in to BrightBean Studio | Social media scheduling & approvals."
+msgstr "وارد Brightbean Studio شوید تا انتشار محتوا را زمان‌بندی و تأیید کنید."
+
+msgid "or"
+msgstr "یا"
+
+msgid "Forgot your password?"
+msgstr "رمز عبور را فراموش کرده‌اید؟"
+
+msgid "Don't have an account?"
+msgstr "حساب کاربری ندارید؟"
+
+msgid "Sign up"
+msgstr "ثبت‌نام"
+
+#, python-format
+msgid "Log in with %(provider_name)s"
+msgstr "ورود با %(provider_name)s"
+
+msgid "Email"
+msgstr "ایمیل"
+
+msgid "Password"
+msgstr "رمز عبور"
+
+msgid "Remember Me"
+msgstr "مرا به خاطر بسپار"
+
+msgid "Email address"
+msgstr "نشانی ایمیل"
+
+msgid "Publish"
+msgstr "انتشار"
+
+msgid "Create Idea"
+msgstr "ایجاد ایده"
+
+msgid "Notifications"
+msgstr "اعلان‌ها"
+
+msgid "Analytics"
+msgstr "تحلیل‌ها"
+
+msgid "Intelligence"
+msgstr "هوش مصنوعی"
+
+msgid "More channels"
+msgstr "کانال‌های بیشتر"
+
+msgid "Manage Team"
+msgstr "مدیریت تیم"
+
+msgid "Settings"
+msgstr "تنظیمات"
+
+msgid "Log out"
+msgstr "خروج"
+
+msgid "Workspaces"
+msgstr "فضاهای کاری"
+
+msgid "No workspaces yet. Create your first workspace to get started."
+msgstr "هنوز فضای کاری ندارید. برای شروع، اولین فضای کاری را ایجاد کنید."
+
+msgid "New workspace"
+msgstr "فضای کاری جدید"
+
+msgid "Workspace name"
+msgstr "نام فضای کاری"
+
+msgid "Create"
+msgstr "ایجاد"
+
+msgid "Accept Terms"
+msgstr "پذیرش شرایط"
+
+msgid "Almost there"
+msgstr "یک قدم تا شروع"
+
+msgid "Please review and accept our terms to continue"
+msgstr "برای ادامه، شرایط ما را بخوانید و بپذیرید."
+
+msgid "One quick step before you get started."
+msgstr "پیش از شروع، این مرحله را انجام دهید."
+
+msgid "I agree to the"
+msgstr "با این موارد موافقم:"
+
+msgid "Terms of Service"
+msgstr "شرایط استفاده"
+
+msgid "and"
+msgstr "و"
+
+msgid "Privacy Policy"
+msgstr "سیاست حریم خصوصی"
+
+msgid "Continue"
+msgstr "ادامه"
+
+msgid "Sign out"
+msgstr "خروج"
+
+msgid "Awaiting delivery confirmation"
+msgstr "در انتظار تأیید ارسال"
+
+msgid "Cancel"
+msgstr "انصراف"
+
+msgid "No workspaces"
+msgstr "فضای کاری وجود ندارد"
+
+msgid "Create workspace"
+msgstr "ایجاد فضای کاری"
+
+msgid "Workspace settings"
+msgstr "تنظیمات فضای کاری"
+
+msgid "New"
+msgstr "جدید"
+
+msgid "Post"
+msgstr "پست"
+
+msgid "Idea"
+msgstr "ایده"
+
+msgid "Publish content to a channel"
+msgstr "انتشار محتوا در یک کانال"
+
+msgid "Capture a content idea"
+msgstr "ثبت ایده برای محتوا"
+
+msgid "Tags"
+msgstr "برچسب‌ها"
+
+msgid "No tags yet. Type to create one."
+msgstr "هنوز برچسبی وجود ندارد. برای ساخت برچسب تایپ کنید."
+
+msgid "Create new tag"
+msgstr "ایجاد برچسب جدید"
+
+msgid "Add another file"
+msgstr "افزودن فایل دیگر"
+
+msgid "Save Idea"
+msgstr "ذخیرهٔ ایده"
+
+msgid "Channels"
+msgstr "کانال‌ها"
+
+msgid "Connect channels"
+msgstr "اتصال کانال‌ها"
+
+msgid "Reconnect"
+msgstr "اتصال دوباره"
+
+msgid "Create Post"
+msgstr "ایجاد پست"
+
+msgid "Connect a Platform"
+msgstr "اتصال به شبکهٔ اجتماعی"
+
+msgid "Select a platform to connect your social media account."
+msgstr "شبکهٔ اجتماعی حسابی را که می‌خواهید متصل کنید، انتخاب کنید."
+
+msgid "Back to Social Accounts"
+msgstr "بازگشت به حساب‌های شبکه‌های اجتماعی"
+
+msgid "Connect"
+msgstr "اتصال"
+
+msgid "Connect Social Account"
+msgstr "اتصال حساب شبکهٔ اجتماعی"
+
+msgid "All"
+msgstr "همه"
+
+msgid "My Queue"
+msgstr "پیام‌های من"
+
+msgid "Unassigned"
+msgstr "واگذارنشده"
+
+msgid "Mark Read"
+msgstr "علامت‌گذاری به‌عنوان خوانده‌شده"
+
+msgid "Resolve"
+msgstr "علامت‌گذاری به‌عنوان رسیدگی‌شده"
+
+msgid "Archive"
+msgstr "بایگانی"
+
+msgid "Back"
+msgstr "بازگشت"
+
+msgid "Select a message to view details"
+msgstr "برای دیدن جزئیات، یک پیام را انتخاب کنید"
+
+msgid "SLA"
+msgstr "زمان پاسخ‌گویی"
+
+msgid "New Reply"
+msgstr "پاسخ جدید"
+
+msgid "No saved replies yet"
+msgstr "هنوز پاسخی ذخیره نشده است"
+
+msgid "Create reusable response templates for common questions."
+msgstr "برای پرسش‌های پرتکرار، پاسخ آماده بسازید."
+
+msgid "SLA Settings"
+msgstr "تنظیمات زمان پاسخ‌گویی"
+
+msgid "Set response time targets for your inbox."
+msgstr "زمان هدف برای پاسخ‌گویی به پیام‌ها را تعیین کنید."
+
+msgid "Enable SLA Timer"
+msgstr "فعال‌کردن زمان‌سنج پاسخ‌گویی"
+
+msgid "Show countdown timers and overdue badges on unresolved messages."
+msgstr "زمان باقی‌مانده و نشان تأخیر را برای پیام‌های رسیدگی‌نشده نمایش بده."
+
+msgid "Target Response Time (minutes)"
+msgstr "زمان هدف پاسخ‌گویی (دقیقه)"
+
+msgid "Messages exceeding this time will show an \"Overdue\" badge."
+msgstr "پیام‌هایی که در این مدت پاسخ نگیرند با نشان «با تأخیر» مشخص می‌شوند."
+
+msgid "Auto-resolve on Reply"
+msgstr "ثبت خودکار رسیدگی پس از پاسخ"
+
+msgid "Automatically mark messages as resolved when a reply is sent."
+msgstr "بعد از ارسال پاسخ، وضعیت پیام را خودکار به «رسیدگی‌شده» تغییر بده."
+
+msgid "Save Settings"
+msgstr "ذخیرهٔ تنظیمات"
+
+msgid "Assign"
+msgstr "واگذاری"
+
+msgid "Unassign"
+msgstr "لغو واگذاری"
+
+msgid "Failed"
+msgstr "ناموفق"
+
+msgid "Discard"
+msgstr "حذف پیش‌نویس"
+
+msgid "This message was deleted by its sender."
+msgstr "فرستنده این پیام را حذف کرده است."
+
+msgid "This message contains media Instagram cannot provide."
+msgstr "اینستاگرام رسانهٔ این پیام را در اختیار برنامه نمی‌گذارد."
+
+msgid "Video attachment unavailable."
+msgstr "ویدیوی پیوست در دسترس نیست."
+
+msgid "Audio attachment unavailable."
+msgstr "فایل صوتی پیوست در دسترس نیست."
+
+msgid "If the attachment is unavailable, open the conversation in Instagram."
+msgstr "اگر پیوست در دسترس نیست، گفتگو را در اینستاگرام باز کنید."
+
+msgid "Internal"
+msgstr "یادداشت داخلی"
+
+msgid "You can still save a draft."
+msgstr "همچنان می‌توانید پاسخ را به‌عنوان پیش‌نویس ذخیره کنید."
+
+msgid "Reply not sent"
+msgstr "پاسخ ارسال نشد"
+
+msgid "Title"
+msgstr "عنوان"
+
+msgid "Reply Body"
+msgstr "متن پاسخ"
+
+msgid "List"
+msgstr "فهرست"
+
+msgid "Calendar"
+msgstr "تقویم"
+
+msgid "Today"
+msgstr "امروز"
+
+msgid "Month"
+msgstr "ماه"
+
+msgid "Week"
+msgstr "هفته"
+
+msgid "Day"
+msgstr "روز"
+
+msgid "Performance across your connected channels."
+msgstr "عملکرد کانال‌های متصل را بررسی کنید."
+
+msgid "Connect an account to see analytics"
+msgstr "برای مشاهدهٔ آمار، یک حساب متصل کنید"
+
+msgid "Connect a channel"
+msgstr "اتصال کانال"
+
+msgid "Create a post"
+msgstr "ایجاد پست"
+
+msgid "Calculated by BrightBean"
+msgstr "محاسبه‌شده توسط Brightbean"
+
+msgid "Estimated by BrightBean"
+msgstr "برآورد Brightbean"
+
+msgid "Engagement rate"
+msgstr "نرخ تعامل"
+
+msgid "Reconnect for analytics"
+msgstr "اتصال دوباره برای مشاهدهٔ آمار"
+
+msgid "The platform rejected our analytics call as insufficient-scope. Reconnect to grant the new permissions."
+msgstr "شبکهٔ اجتماعی دسترسی لازم برای دریافت آمار را نداده است. برای دادن مجوزهای جدید، دوباره حساب را متصل کنید."
+
+msgid "All posts"
+msgstr "همهٔ پست‌ها"
+
+msgid "Connected accounts"
+msgstr "حساب‌های متصل"
+
+msgid "Followers"
+msgstr "دنبال‌کنندگان"
+
+msgid "No data"
+msgstr "داده‌ای موجود نیست"
+
+msgid "Performance"
+msgstr "عملکرد"
+
+msgid "Post copy"
+msgstr "متن پست"
+
+msgid "All time"
+msgstr "تمام بازه"
+
+msgid "No posts match these filters."
+msgstr "پستی با این فیلترها پیدا نشد."
+
+msgid "Mark all read"
+msgstr "علامت‌گذاری همه به‌عنوان خوانده‌شده"
+
+msgid "Preferences"
+msgstr "تنظیمات اعلان‌ها"
+
+msgid "Clear filters"
+msgstr "پاک‌کردن فیلترها"
+
+msgid "Status"
+msgstr "وضعیت"
+
+msgid "Read"
+msgstr "خوانده‌شده"
+
+msgid "Type"
+msgstr "نوع"
+
+msgid "Mark all notifications as read?"
+msgstr "همهٔ اعلان‌ها به‌عنوان خوانده‌شده علامت‌گذاری شوند؟"
+
+msgid "Notification Preferences"
+msgstr "تنظیمات اعلان‌ها"
+
+msgid "Choose which notifications you receive and how."
+msgstr "انتخاب کنید چه اعلان‌هایی را از چه طریقی دریافت کنید."
+
+msgid "Toggle delivery channels for each event type."
+msgstr "روش‌های دریافت اعلان را برای هر نوع رویداد تعیین کنید."
+
+msgid "Event Channels"
+msgstr "روش‌های دریافت اعلان"
+
+msgid "Event"
+msgstr "رویداد"
+
+msgid "Suppress non-critical notifications during specific hours."
+msgstr "اعلان‌های غیرفوری را در ساعت‌های مشخص به تعویق بیندازید."
+
+msgid "Non-critical notifications are held until quiet hours end."
+msgstr "اعلان‌های غیرفوری پس از پایان ساعات بی‌صدا ارسال می‌شوند."
+
+msgid "Enable quiet hours"
+msgstr "فعال‌کردن ساعات بی‌صدا"
+
+msgid "IANA timezone identifier. Leave as UTC if unsure."
+msgstr "شناسهٔ منطقهٔ زمانی IANA را وارد کنید. اگر مطمئن نیستید، UTC را نگه دارید."
+
+msgid "Start time"
+msgstr "زمان شروع"
+
+msgid "End time"
+msgstr "زمان پایان"
+
+msgid "Timezone"
+msgstr "منطقهٔ زمانی"
+
+msgid "Batch email notifications into a single daily summary instead of individual emails."
+msgstr "اعلان‌های ایمیلی را در قالب یک ایمیل خلاصهٔ روزانه دریافت کنید."
+
+msgid "Daily digest"
+msgstr "خلاصهٔ روزانه"
+
+msgid "Save Preferences"
+msgstr "ذخیرهٔ تنظیمات"
+
+msgid "View all notifications"
+msgstr "مشاهدهٔ همهٔ اعلان‌ها"
+
+msgid "No notifications yet"
+msgstr "هنوز اعلانی دریافت نکرده‌اید"
+
+msgid "All caught up"
+msgstr "اعلان تازه‌ای ندارید"
+
+msgid "Mark read"
+msgstr "علامت‌گذاری به‌عنوان خوانده‌شده"
+
+msgid "No notifications match your filters. Try adjusting them."
+msgstr "اعلانی با فیلترهای فعلی پیدا نشد. فیلترها را تغییر دهید."
+
+msgid "No notifications"
+msgstr "اعلانی وجود ندارد"
+
+msgid "Next"
+msgstr "بعدی"
+
+msgid "Prev"
+msgstr "قبلی"
+
+msgid "Settings management coming soon."
+msgstr "بخش مدیریت تنظیمات به‌زودی در دسترس خواهد بود."
+
+msgid "Social Accounts"
+msgstr "حساب‌های شبکه‌های اجتماعی"
+
+msgid "Manage connected social media accounts for this workspace."
+msgstr "حساب‌های شبکه‌های اجتماعی متصل به این فضای کاری را مدیریت کنید."
+
+msgid "Connect Account"
+msgstr "اتصال حساب"
+
+msgid "Health checks run automatically every 6 hours."
+msgstr "وضعیت اتصال حساب‌ها به‌صورت خودکار هر ۶ ساعت بررسی می‌شود."
+
+msgid "Connect your social media accounts to start publishing content, tracking engagement, and managing your inbox."
+msgstr "برای انتشار محتوا، بررسی تعامل و مدیریت صندوق پیام، حساب‌های شبکه‌های اجتماعی را متصل کنید."
+
+msgid "Connect Your First Account"
+msgstr "اتصال اولین حساب"
+
+msgid "No accounts connected yet"
+msgstr "هنوز حسابی متصل نشده است"
+
+msgid "Disconnect"
+msgstr "قطع اتصال"
+
+msgid "DMs unavailable: grant messaging access on the linked Facebook Page, then reconnect this account."
+msgstr "دایرکت در دسترس نیست. دسترسی پیام‌رسانی را در صفحهٔ فیسبوک متصل فعال کنید و دوباره این حساب را وصل کنید."
+
+msgid "Instagram DM access is unavailable for this connection. Contact your administrator to enable it."
+msgstr "دسترسی به دایرکت اینستاگرام برای این اتصال فعال نیست. برای فعال‌سازی با مدیر تماس بگیرید."
+
+msgid "Some features are unavailable."
+msgstr "بعضی امکانات در دسترس نیستند."
+
+msgid "Activity with the required permissions can still arrive through polling."
+msgstr "رویدادهایی که مجوزشان داده شده، ممکن است همچنان با بررسی دوره‌ای دریافت شوند."
+
+msgid "Some real-time inbox updates are unavailable."
+msgstr "بعضی به‌روزرسانی‌های لحظه‌ای صندوق پیام در دسترس نیستند."
+
+msgid "Try again"
+msgstr "تلاش دوباره"
+
+msgid "Set recurring time slots for when queued posts are automatically published."
+msgstr "بازه‌های منظم انتشار خودکار پست‌های در صف را تعیین کنید."
+
+msgid "Posting Schedule"
+msgstr "زمان‌بندی انتشار"
+
+msgid "Token Expiring"
+msgstr "توکن در آستانهٔ انقضا"
+
+msgid "Disconnected"
+msgstr "قطع اتصال"
+
+msgid "Connected"
+msgstr "متصل"
+
+msgid "Error"
+msgstr "خطا"
+
+msgid "Workspace Settings"
+msgstr "تنظیمات فضای کاری"
+
+msgid "Client Portal"
+msgstr "پنل مشتری"
+
+msgid "Media Library"
+msgstr "کتابخانهٔ رسانه"
+
+msgid "General"
+msgstr "عمومی"
+
+#, python-format
+msgid "%(total)s notification total"
+msgid_plural "%(total)s notifications total"
+msgstr[0] "در مجموع %(total)s اعلان"
+msgstr[1] "در مجموع %(total)s اعلان"
+
+#, python-format
+msgid "%(total)s account connected."
+msgid_plural "%(total)s accounts connected."
+msgstr[0] "%(total)s حساب متصل است."
+msgstr[1] "%(total)s حساب متصل‌اند."
+
+#, python-format
+msgid "%(elapsed)s ago"
+msgstr "%(elapsed)s پیش"

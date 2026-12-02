@@ -45,7 +45,7 @@ class SocialAccount(models.Model):
     )
     platform = models.CharField(
         max_length=30,
-        choices=PlatformCredential.Platform.choices,
+        choices=[*PlatformCredential.Platform.choices, ("instagram_boxapi", "Instagram (BoxAPI)")],
     )
     account_platform_id = models.CharField(
         max_length=255,

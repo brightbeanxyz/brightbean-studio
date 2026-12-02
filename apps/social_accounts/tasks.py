@@ -46,6 +46,10 @@ def _check_social_account_health(account_id: str):
         logger.warning("Health check: account %s not found, skipping", account_id)
         return
 
+    if account.platform == "instagram_boxapi":
+        # BoxAPI owns the Instagram grant. Use connect_boxapi to reverify it.
+        return
+
     if account.platform == "youtube":
         from django.conf import settings
 

@@ -51,8 +51,9 @@ def _detail_context(workspace, message, *, actor=None):
     notes = list(message.internal_notes.select_related("author"))
     # Sent replies sit in the chronological thread; drafts (and failed
     # sends awaiting a retry) are pending work, surfaced by the composer.
-    sent_replies = [r for r in replies if r.status == InboxReply.Status.SENT]
-    draft_replies = [r for r in replies if r.status != InboxReply.Status.SENT]
+    thread_statuses = {InboxReply.Status.SENT, InboxReply.Status.QUEUED}
+    sent_replies = [r for r in replies if r.status in thread_statuses]
+    draft_replies = [r for r in replies if r.status not in thread_statuses]
     thread = sorted(
         [("reply", r, r.sent_at or r.created_at) for r in sent_replies] + [("note", n, n.created_at) for n in notes],
         key=lambda x: x[2],

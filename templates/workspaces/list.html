@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block page_title %}Workspaces{% endblock %}
+{% load i18n %}
+{% block page_title %}{% translate "Workspaces" %}{% endblock %}
 {% block content %}
 <div style="max-width: 720px;">
     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px;">
@@ -9,7 +10,7 @@
             font-weight: 700;
             color: var(--text-primary);
             letter-spacing: -0.015em;
-        ">Workspaces</h2>
+        ">{% translate "Workspaces" %}</h2>
     </div>
 
     {% if workspaces %}
@@ -42,7 +43,7 @@
         border-radius: var(--radius-xl);
         margin-bottom: 24px;
     ">
-        <p style="font-size: 0.9375rem; color: var(--text-secondary); margin-bottom: 20px;">No workspaces yet. Create your first workspace to get started.</p>
+        <p style="font-size: 0.9375rem; color: var(--text-secondary); margin-bottom: 20px;">{% translate "No workspaces yet. Create your first workspace to get started." %}</p>
     </div>
     {% endif %}
 
@@ -54,20 +55,20 @@
         padding: 24px;
         box-shadow: var(--shadow-xs);
     ">
-        <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text-primary); margin-bottom: 12px;">New workspace</h3>
+        <h3 style="font-size: 0.875rem; font-weight: 600; color: var(--text-primary); margin-bottom: 12px;">{% translate "New workspace" %}</h3>
         <form method="post" action="{% url 'workspaces:create' %}" class="flex flex-col sm:flex-row gap-2.5 sm:items-end">
             {% csrf_token %}
             <div style="flex: 1;">
                 <input
                     type="text"
                     name="name"
-                    placeholder="Workspace name"
+                    placeholder="{% translate 'Workspace name' %}"
                     required
                     class="form-input-styled"
                 >
             </div>
             <button type="submit" class="btn-brand" style="width: auto; white-space: nowrap;">
-                Create
+                {% translate "Create" %}
             </button>
         </form>
     </div>

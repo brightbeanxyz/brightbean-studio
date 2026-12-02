@@ -1,3 +1,4 @@
+{% load i18n %}
 {% load analytics_extras %}
 <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px;">
     <div style="text-align: center; max-width: 460px;">
@@ -34,7 +35,7 @@
         </p>
         {% endif %}
         <div style="margin-top: 28px; display: flex; gap: 10px; justify-content: center;">
-            <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}" class="btn-brand" style="width: auto; padding: 9px 20px;">Create a post</a>
+            <a href="{% url 'composer:create_landing' workspace_id=workspace.id %}" class="btn-brand" style="width: auto; padding: 9px 20px;">{% translate "Create a post" %}</a>
         </div>
     </div>
 </div>

@@ -22,6 +22,7 @@ from providers import get_provider
 from providers.exceptions import MessagingError
 from providers.meta_messaging import META_DM_PLATFORMS
 
+from . import boxapi
 from .models import InboxMessage, InboxReply, InboxSLAConfig
 from .reply_policy import PROGRAMMATIC, recipient_id, reply_eligibility
 
@@ -69,7 +70,7 @@ def reply_failure_reason(exc: Exception) -> str:
     return "the platform rejected it. Try again, or reconnect the account if this keeps happening."
 
 
-def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMATIC, actor=None) -> str:
+def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMATIC, actor=None) -> str | boxapi.QueuedReply:
     """Post ``body`` back to the platform and return the platform's reply ID.
 
     Raises if the platform refuses it, so the caller can avoid recording a
@@ -78,6 +79,11 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
     from apps.publisher.engine import _resolve_publish_credentials
 
     account = message.social_account
+    if account.platform == boxapi.PLATFORM:
+        policy = reply_eligibility(message, origin=origin, actor=actor)
+        if not policy["can_send"]:
+            raise MessagingError(policy["reason"], platform=account.platform)
+        return boxapi.send_response(message, body, recipient_id(message))
     credentials = _resolve_publish_credentials(account)
     provider = get_provider(account.platform, credentials)
 
@@ -220,6 +226,12 @@ def send_reply_now(reply: InboxReply, *, actor=None, origin=PROGRAMMATIC) -> Inb
                 failure = exc
 
         if failure is None:
+            if isinstance(platform_reply_id, boxapi.QueuedReply):
+                reply.status = InboxReply.Status.QUEUED
+                reply.boxapi_event_id = platform_reply_id.event_id
+                reply.send_error = ""
+                reply.save(update_fields=["status", "boxapi_event_id", "send_error", "author", "updated_at"])
+                return reply
             reply.status = InboxReply.Status.SENT
             reply.platform_reply_id = platform_reply_id
             reply.send_error = ""
@@ -248,6 +260,8 @@ def send_reply(*, message: InboxMessage, body: str, author=None, origin=PROGRAMM
     try:
         return send_reply_now(reply, actor=author, origin=origin)
     except Exception:
-        if not (message.message_type == "dm" and message.social_account.platform in META_DM_PLATFORMS):
+        if message.social_account.platform != boxapi.PLATFORM and not (
+            message.message_type == "dm" and message.social_account.platform in META_DM_PLATFORMS
+        ):
             InboxReply.objects.filter(pk=reply.pk, status=InboxReply.Status.FAILED).delete()
         raise

@@ -135,6 +135,7 @@ class InboxMessage(models.Model):
 class InboxReply(models.Model):
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
+        QUEUED = "queued", "Queued"
         SENT = "sent", "Sent"
         FAILED = "failed", "Failed"
 
@@ -158,6 +159,7 @@ class InboxReply(models.Model):
         db_index=True,
     )
     platform_reply_id = models.CharField(max_length=255, blank=True, default="")
+    boxapi_event_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
     send_error = models.TextField(blank=True, default="")
     # ``sent_at`` is null until the reply is actually delivered to the platform;
     # a row now exists in ``draft``/``failed`` states before any send happens.

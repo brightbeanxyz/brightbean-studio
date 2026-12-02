@@ -1,3 +1,4 @@
+{% load i18n %}
 {% load analytics_extras %}
 {# Full-page swap target. The drawer + AlpineJS scope is in index.html. #}
 
@@ -8,12 +9,12 @@
 {% elif analytics_needs_reconnect %}
 <div class="a-card" style="padding: 18px 22px; margin-bottom: 16px; background: var(--warning-50); border-color: var(--warning-500); display: flex; align-items: center; justify-content: space-between; gap: 16px;">
     <div>
-        <div style="font-weight: 700; color: var(--warning-700);">Reconnect for analytics</div>
-        <div style="font-size: 0.8125rem; color: var(--text-secondary); margin-top: 2px;">The platform rejected our analytics call as insufficient-scope. Reconnect to grant the new permissions.</div>
+        <div style="font-weight: 700; color: var(--warning-700);">{% translate "Reconnect for analytics" %}</div>
+        <div style="font-size: 0.8125rem; color: var(--text-secondary); margin-top: 2px;">{% translate "The platform rejected our analytics call as insufficient-scope. Reconnect to grant the new permissions." %}</div>
     </div>
     <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=workspace.id account_id=active_account.id %}">
         {% csrf_token %}
-        <button type="submit" class="btn-brand" style="width: auto; padding: 8px 18px;">Reconnect</button>
+        <button type="submit" class="btn-brand" style="width: auto; padding: 8px 18px;">{% translate "Reconnect" %}</button>
     </form>
 </div>
 {% endif %}
@@ -23,7 +24,7 @@
     {% if table.total %}
         <div class="a-card" style="margin-top: 20px;">
             <div style="padding: 16px 20px; border-bottom: 1px solid var(--neutral-100);">
-                <h3 style="font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);">All posts</h3>
+                <h3 style="font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);">{% translate "All posts" %}</h3>
             </div>
             {% include "analytics/_post_table.html" %}
         </div>
@@ -56,7 +57,7 @@
         {# All posts table #}
         <div class="a-card">
             <div style="padding: 16px 20px; border-bottom: 1px solid var(--neutral-100);">
-                <h3 style="font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);">All posts</h3>
+                <h3 style="font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);">{% translate "All posts" %}</h3>
             </div>
             {% include "analytics/_post_table.html" %}
         </div>

@@ -1,3 +1,4 @@
+{% load i18n %}
 {% comment %}
 Single connected account card - HTMX-swappable.
 Usage: {% include "social_accounts/partials/_account_card.html" with account=account workspace_id=workspace_id %}
@@ -41,7 +42,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
             <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=workspace_id account_id=account.id %}">
                 {% csrf_token %}
                 <button type="submit" class="inline-flex items-center px-3 py-1.5 text-xs font-semibold text-orange-700 bg-orange-50 rounded-full hover:bg-orange-100 transition-colors">
-                    Reconnect
+                    {% translate "Reconnect" %}
                 </button>
             </form>
             {% endif %}
@@ -82,7 +83,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                     {% endif %}
                 </p>
                 <div class="flex gap-2 justify-end">
-                    <button @click="confirmDisconnect = false" class="px-3 py-1.5 text-xs font-semibold text-stone-600 bg-stone-100 rounded-full hover:bg-stone-200 transition-colors cursor-pointer">Cancel</button>
+                    <button @click="confirmDisconnect = false" class="px-3 py-1.5 text-xs font-semibold text-stone-600 bg-stone-100 rounded-full hover:bg-stone-200 transition-colors cursor-pointer">{% translate "Cancel" %}</button>
                     <form method="post"
                           action="{% url 'social_accounts:disconnect' workspace_id=workspace_id account_id=account.id %}"
                           hx-post="{% url 'social_accounts:disconnect' workspace_id=workspace_id account_id=account.id %}"
@@ -94,7 +95,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                         {% csrf_token %}
                         <button type="submit" :disabled="disconnecting" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-500 rounded-full hover:bg-red-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                             <svg x-show="disconnecting" class="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                            <span x-text="disconnecting ? 'Disconnecting…' : 'Disconnect'">Disconnect</span>
+                            <span x-text="disconnecting ? 'Disconnecting…' : 'Disconnect'">{% translate "Disconnect" %}</span>
                         </button>
                     </form>
                 </div>
@@ -112,7 +113,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     {% if account.connection_missing_scopes %}
     <div class="mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
         <p class="text-xs text-amber-800">
-            <span class="font-semibold">Some features are unavailable.</span>
+            <span class="font-semibold">{% translate "Some features are unavailable." %}</span>
             This account was connected without {{ account.connection_missing_scopes|join:", " }}.
             Anything relying on them will fail until the permission is granted — reconnect to try again.
         </p>
@@ -120,9 +121,9 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     {% endif %}
 
     {% if account.instagram_dm_permission_request_disabled %}
-    <p class="mt-3 text-xs text-amber-800">Instagram DM access is unavailable for this connection. Contact your administrator to enable it.</p>
+    <p class="mt-3 text-xs text-amber-800">{% translate "Instagram DM access is unavailable for this connection. Contact your administrator to enable it." %}</p>
     {% elif account.messaging_access is False %}
-    <p class="mt-3 text-xs text-amber-800">DMs unavailable: grant messaging access on the linked Facebook Page, then reconnect this account.</p>
+    <p class="mt-3 text-xs text-amber-800">{% translate "DMs unavailable: grant messaging access on the linked Facebook Page, then reconnect this account." %}</p>
     {% endif %}
     {% if account.last_error and account.connection_status == "error" %}
     <div class="mt-3 px-3 py-2 bg-red-50 rounded-lg">
@@ -149,15 +150,15 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     <div class="mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
         <div class="flex items-start justify-between gap-3">
             <p class="text-xs text-amber-800">
-                <span class="font-semibold">Some real-time inbox updates are unavailable.</span>
+                <span class="font-semibold">{% translate "Some real-time inbox updates are unavailable." %}</span>
                 {{ webhook_warning.message|default:"We couldn't set up real-time updates for this account." }}
-                Activity with the required permissions can still arrive through polling.
+                {% translate "Activity with the required permissions can still arrive through polling." %}
             </p>
             {% if webhook_warning.needs_reconnect %}
             <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=workspace_id account_id=account.id %}">
                 {% csrf_token %}
                 <button type="submit" class="inline-flex flex-shrink-0 items-center whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100 rounded-full hover:bg-amber-200 transition-colors cursor-pointer">
-                    Reconnect
+                    {% translate "Reconnect" %}
                 </button>
             </form>
             {% else %}
@@ -179,7 +180,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                 {% csrf_token %}
                 <button type="submit" :disabled="retrying" class="inline-flex flex-shrink-0 items-center whitespace-nowrap gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100 rounded-full hover:bg-amber-200 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                     <svg x-show="retrying" x-cloak class="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
-                    <span x-text="retrying ? 'Trying…' : 'Try again'">Try again</span>
+                    <span x-text="retrying ? 'Trying…' : 'Try again'">{% translate "Try again" %}</span>
                 </button>
             </form>
             {% endif %}
@@ -192,8 +193,8 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     {% if account.connection_status == "connected" %}
     <div class="border-t border-stone-100 mt-4 pt-4">
         <div class="mb-3">
-            <h4 class="text-xs font-semibold text-stone-700 uppercase tracking-wider">Posting Schedule</h4>
-            <p class="text-xs text-stone-400 mt-0.5">Set recurring time slots for when queued posts are automatically published.</p>
+            <h4 class="text-xs font-semibold text-stone-700 uppercase tracking-wider">{% translate "Posting Schedule" %}</h4>
+            <p class="text-xs text-stone-400 mt-0.5">{% translate "Set recurring time slots for when queued posts are automatically published." %}</p>
         </div>
         {% include "social_accounts/partials/_posting_slots_grid.html" with account=account workspace_id=workspace_id %}
     </div>
