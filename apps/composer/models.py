@@ -22,6 +22,13 @@ from apps.common.managers import WorkspaceScopedManager
 from apps.common.validators import validate_hex_color
 
 
+def _snippet(text, length=100):
+    """First ``length`` characters of ``text``, with an ellipsis when cut."""
+    if len(text) <= length:
+        return text
+    return text[:length] + "…"
+
+
 class ContentCategory(models.Model):
     """Content category for posts (e.g., Educational, Promotional, Behind the scenes).
 
@@ -317,10 +324,18 @@ class Post(models.Model):
 
     @property
     def caption_snippet(self):
-        """First 100 characters of caption for preview."""
-        if len(self.caption) <= 100:
-            return self.caption
-        return self.caption[:100] + "…"
+        """First 100 characters of caption for preview.
+
+        A post written only as per-platform captions has an empty base caption;
+        fall back to the first platform override so lists don't show it blank.
+        """
+        caption = self.caption
+        if not caption and self.pk:
+            caption = next(
+                (pp.platform_specific_caption for pp in self.platform_posts.all() if pp.platform_specific_caption),
+                "",
+            )
+        return _snippet(caption)
 
     @property
     def platform_posts_summary(self):
@@ -615,6 +630,11 @@ class PlatformPost(models.Model):
         if self.platform_specific_caption is not None:
             return self.platform_specific_caption
         return self.post.caption
+
+    @property
+    def caption_snippet(self):
+        """First 100 characters of the caption this platform will publish."""
+        return _snippet(self.effective_caption or "")
 
     @property
     def effective_first_comment(self):
