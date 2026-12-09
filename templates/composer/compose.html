@@ -1155,7 +1155,7 @@
                         <button type="button"
                                 class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full border transition-all duration-150 cursor-pointer"
                                 :class="overrides[accId] ? 'border-orange-200 bg-orange-50 text-orange-700' : 'border-stone-200 bg-white text-stone-400 hover:text-stone-600 hover:border-stone-300'"
-                                @click="overrides[accId] = !overrides[accId]"
+                                @click="openOverride(accId)"
                                 x-show="!overrides[accId]">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
                             <span x-text="'Customize ' + (charLimits[accId]?.platform === 'youtube' ? 'YouTube' : (charLimits[accId]?.platform || ''))"></span>
@@ -1172,20 +1172,27 @@
                                   :class="'pi-' + (charLimits[accId]?.platform || '')"
                                   x-html="platformIconSvg(charLimits[accId]?.platform || '')"></span>
                             <span class="text-xs font-semibold text-stone-600" x-text="charLimits[accId]?.name + ' - Custom Override'"></span>
-                            <button type="button" class="ml-auto text-xs text-red-400 hover:text-red-500 cursor-pointer" @click="overrides[accId] = false">Remove override</button>
+                            <button type="button" class="ml-auto text-xs text-red-400 hover:text-red-500 cursor-pointer" @click="removeOverride(accId)">Remove override</button>
                         </div>
+                        <!-- Marker: tells the save view this form rendered the override
+                             fields, so an empty value means "no override". -->
+                        <input type="hidden" :name="'override_panel_' + accId" value="1">
                         <!-- Title override (only for platforms that need it) -->
                         <template x-if="charLimits[accId]?.needs_title">
                             <div class="mb-3">
                                 <label class="block text-[11px] font-semibold text-stone-400 uppercase tracking-wider mb-1"
                                        x-text="(charLimits[accId]?.title_label || 'Title') + ' Override'"></label>
                                 <input type="text" :name="'override_title_' + accId"
+                                       x-model="overrideValues[accId].title"
+                                       @input="debouncedPreviewUpdate()"
                                        class="w-full text-sm px-3 py-2 rounded-lg border border-stone-200 bg-white outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all"
                                        :placeholder="'Custom ' + (charLimits[accId]?.title_label || 'title') + '…'"
                                        :maxlength="charLimits[accId]?.title_max_length || 255">
                             </div>
                         </template>
                         <textarea :name="'override_caption_' + accId"
+                                  x-model="overrideValues[accId].caption"
+                                  @input="debouncedPreviewUpdate()"
                                   class="w-full text-sm px-3 py-2 rounded-lg border border-stone-200 bg-white outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all resize-none"
                                   style="font-family: system-ui, -apple-system, sans-serif;"
                                   :placeholder="'Custom ' + (charLimits[accId]?.caption_label || 'caption') + ' for this platform...'"
@@ -2040,6 +2047,7 @@
 {{ selected_account_ids|json_script:"composer-selected-accounts" }}
 {{ char_limits|json_script:"composer-char-limits" }}
 {{ platform_extras|json_script:"composer-platform-extras" }}
+{{ platform_overrides|json_script:"composer-platform-overrides" }}
 {{ media_items|json_script:"composer-media-items" }}
 <script nonce="{{ request.csp_nonce }}">
 function composerApp() {
@@ -2050,6 +2058,7 @@ function composerApp() {
         selectedAccounts: JSON.parse(document.getElementById('composer-selected-accounts').textContent),
         charLimits: JSON.parse(document.getElementById('composer-char-limits').textContent),
         overrides: {},
+        overrideValues: JSON.parse(document.getElementById('composer-platform-overrides').textContent) || {},
         advancedOpen: {},
         platformExtras: JSON.parse(document.getElementById('composer-platform-extras').textContent) || {},
         showMediaPicker: false,
@@ -2194,7 +2203,10 @@ function composerApp() {
         init() {
             // Initialize overrides map
             this.selectedAccounts.forEach(id => {
-                this.overrides[id] = false;
+                this.ensureOverrideValues(id);
+                // Open the panel when a saved per-platform caption exists, so it
+                // is visible, editable and re-submitted instead of wiped.
+                this.overrides[id] = !!(this.overrideValues[id].caption || this.overrideValues[id].title);
                 this.advancedOpen[id] = false;
                 if (!this.platformExtras[id]) this.platformExtras[id] = {};
             });
@@ -2266,7 +2278,8 @@ function composerApp() {
                 delete this.advancedOpen[id];
             } else {
                 this.selectedAccounts.push(id);
-                this.overrides[id] = false;
+                this.ensureOverrideValues(id);
+                this.overrides[id] = !!(this.overrideValues[id].caption || this.overrideValues[id].title);
                 this.advancedOpen[id] = false;
                 if (!this.platformExtras[id]) this.platformExtras[id] = {};
             }
@@ -2274,6 +2287,21 @@ function composerApp() {
             this.$nextTick(() => {
                 this.triggerPreviewUpdate();
             });
+        },
+
+        ensureOverrideValues(id) {
+            if (!this.overrideValues[id]) this.overrideValues[id] = { title: '', caption: '' };
+        },
+
+        openOverride(id) {
+            this.ensureOverrideValues(id);
+            this.overrides[id] = true;
+        },
+
+        removeOverride(id) {
+            this.overrideValues[id] = { title: '', caption: '' };
+            this.overrides[id] = false;
+            this.$nextTick(() => this.triggerPreviewUpdate());
         },
 
         debouncedPreviewUpdate() {
