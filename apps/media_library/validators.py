@@ -13,6 +13,11 @@ ALLOWED_MIME_TYPES = {
         "image/png",
         "image/webp",
         "image/gif",
+        # HEIF/HEIC is what an iPhone shoots by default. Pillow reads it via
+        # pillow-heif (registered in MediaLibraryConfig.ready), and the web
+        # rendition is a WebP like any other image's.
+        "image/heic",
+        "image/heif",
     ],
     "video": [
         "video/mp4",
@@ -35,7 +40,7 @@ for mimes in ALLOWED_MIME_TYPES.values():
     ALL_ALLOWED_MIMES.update(mimes)
 
 ALLOWED_EXTENSIONS = {
-    "image": ["jpg", "jpeg", "png", "webp", "gif"],
+    "image": ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"],
     "video": ["mp4", "mov", "avi", "webm"],
     "document": ["pdf"],
 }
@@ -57,6 +62,8 @@ CANONICAL_EXTENSION = {
     "image/png": "png",
     "image/webp": "webp",
     "image/gif": "gif",
+    "image/heic": "heic",
+    "image/heif": "heif",
     "video/mp4": "mp4",
     "video/quicktime": "mov",
     "video/x-msvideo": "avi",
@@ -147,9 +154,17 @@ def sniff_mime(file_obj):
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
     if head[4:8] == b"ftyp":
-        # ISO Base Media: covers MP4, MOV/QuickTime, M4V. Brand-sniffing would
-        # let us split mov from mp4, but our allow-list treats both as video.
+        # ISO Base Media: covers MP4, MOV/QuickTime, M4V — and HEIF/HEIC, which
+        # is a still image in the same container. The major brand is the only
+        # thing separating them, so it has to be read before the video default:
+        # a .HEIC off an iPhone otherwise sniffs as video/mp4 and is stored as
+        # a video, thumbnailed by ffmpeg and never openable by Pillow.
         brand = head[8:12]
+        if brand in (b"heic", b"heix", b"heim", b"heis"):
+            return "image/heic"
+        if brand in (b"mif1", b"msf1", b"hevc", b"hevx", b"hevm", b"hevs"):
+            return "image/heif"
+        # HEIC/HEIF are recognised above, so of this set only AVIF gets here.
         if brand in _STILL_IMAGE_FTYP_BRANDS:
             # HEIC/AVIF photos share the container. Calling them video/mp4
             # stored an iPhone photo as a broken .mp4 that failed processing
