@@ -29,6 +29,7 @@ whitenoise>=6.7,<7.0
 
 # HTTP client (provider API calls)
 httpx>=0.27,<1.0
+instagrapi>=2.1,<3.0
 
 # Date utilities
 python-dateutil>=2.9,<3.0

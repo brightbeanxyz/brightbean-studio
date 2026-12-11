@@ -324,6 +324,10 @@ def connection_oauth_start(request, token):
     ):
         return redirect("onboarding:connection_page", token=token)
 
+    # Instagram now uses an instagrapi session, not the old Meta OAuth flow.
+    if platform == PlatformCredential.Platform.INSTAGRAM:
+        return redirect("onboarding:connection_instagram", token=token)
+
     # Standard OAuth flow
     provider = _get_provider_for_platform(platform, org.id)
     nonce = secrets.token_urlsafe(32)
@@ -342,6 +346,72 @@ def connection_oauth_start(request, token):
     redirect_uri = _build_connection_redirect_uri(request, platform)
     auth_url = provider.get_auth_url(redirect_uri, state, **pkce_kwargs(code_verifier))
     return redirect(auth_url)
+
+
+@require_GET
+def connection_instagram(request, token):
+    """Render a password form for the public Instagram session connection."""
+    link = _get_connection_link_or_none(token)
+    if not link or not link.is_active:
+        return render(request, "onboarding/connection_expired.html", status=404)
+    if PlatformCredential.Platform.INSTAGRAM not in _get_configured_platforms(link.workspace.organization_id):
+        request.session["connection_link_error"] = "Instagram is not configured for this workspace."
+        return redirect("onboarding:connection_page", token=token)
+    return render(
+        request,
+        "onboarding/instagram_connect.html",
+        {
+            "link": link,
+            "workspace": link.workspace,
+            "error": request.session.pop("connection_link_error", None),
+        },
+    )
+
+
+@csp_update(FORM_ACTION="'self'")
+@require_POST
+def connection_instagram_submit(request, token):
+    """Authenticate Instagram, save only its session, and attribute it to this link."""
+    link = _get_connection_link_or_none(token)
+    if not link or not link.is_active:
+        return render(request, "onboarding/connection_expired.html", status=404)
+    if PlatformCredential.Platform.INSTAGRAM not in _get_configured_platforms(link.workspace.organization_id):
+        request.session["connection_link_error"] = "Instagram is not configured for this workspace."
+        return redirect("onboarding:connection_page", token=token)
+    if not _check_rate_limit(token):
+        request.session["connection_link_error"] = "Too many connection attempts. Please try again later."
+        return redirect("onboarding:connection_page", token=token)
+
+    username = request.POST.get("username", "").strip().lstrip("@")
+    password = request.POST.get("password", "")
+    verification_code = request.POST.get("verification_code", "").strip()
+    if not username or not password:
+        request.session["connection_link_error"] = "Instagram username and password are required."
+        return redirect("onboarding:connection_instagram", token=token)
+
+    try:
+        org = link.workspace.organization
+        provider = _get_provider_for_platform(PlatformCredential.Platform.INSTAGRAM, org.id)
+        tokens = provider.create_session(username, password, verification_code=verification_code)
+        profile = provider.get_profile(tokens.access_token)
+        account = _create_or_update_account(
+            workspace_id=str(link.workspace_id),
+            platform=PlatformCredential.Platform.INSTAGRAM,
+            profile=profile,
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+            expires_in=tokens.expires_in,
+        )
+        ConnectionLinkUsage.objects.get_or_create(connection_link=link, social_account=account)
+    except Exception as exc:
+        # Never log the exception string: authentication libraries may echo secrets.
+        logger.warning("Connection link Instagram login failed (%s)", type(exc).__name__)
+        request.session["connection_link_error"] = (
+            "Failed to connect Instagram account. Check the credentials and 2FA code."
+        )
+        return redirect("onboarding:connection_page", token=token)
+
+    return redirect("onboarding:connection_page", token=token)
 
 
 @require_GET

@@ -3,7 +3,6 @@
 import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -45,6 +44,42 @@ def manager_setup(db, user, organization, workspace):
 def authenticated_client(client, user, manager_setup):
     client.force_login(user)
     return client
+
+
+class TestInstagramSessionConnectView:
+    @pytest.mark.django_db
+    def test_login_form_requires_authenticated_manager(self, client, workspace):
+        url = reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
+        response = client.get(url)
+        assert response.status_code == 302
+
+    @pytest.mark.django_db
+    def test_invalid_credentials_are_not_echoed(self, authenticated_client, workspace):
+        url = reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
+        response = authenticated_client.post(url, {"username": "", "password": "dont-echo"})
+        assert response.status_code == 200
+        assert b"dont-echo" not in response.content
+
+    @pytest.mark.django_db
+    @patch("apps.social_accounts.views._create_or_update_account")
+    @patch("apps.social_accounts.views._get_provider_for_platform")
+    def test_session_connect_persists_authenticated_profile(self, get_provider, save_account, authenticated_client, workspace):
+        provider = MagicMock()
+        provider.create_session.return_value = OAuthTokens(access_token='{"session": true}', token_type="Session")
+        provider.get_profile.return_value = AccountProfile(
+            platform_id="ig-123", name="Test Account", handle="test_account"
+        )
+        get_provider.return_value = provider
+        url = reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
+        response = authenticated_client.post(
+            url, {"username": "@test_account", "password": " secret ", "verification_code": "123456"}
+        )
+        assert response.status_code == 302
+        provider.create_session.assert_called_once_with("test_account", " secret ", verification_code="123456")
+        save_account.assert_called_once()
+        assert save_account.call_args.kwargs["platform"] == "instagram"
+        assert save_account.call_args.kwargs["access_token"] == '{"session": true}'
+        assert b"secret" not in response.content
 
 
 class TestOAuthState:
@@ -215,36 +250,20 @@ class TestAccountListView:
 
 @pytest.mark.django_db
 class TestConnectPlatformView:
-    @pytest.mark.parametrize("flag", [False, True])
-    @pytest.mark.parametrize("business_login", [False, True])
     @pytest.mark.parametrize("entrypoint", ["connect", "reconnect"])
-    def test_instagram_scope_flag_in_each_connection_flow(
-        self, authenticated_client, workspace, settings, flag, business_login, entrypoint
-    ):
-        settings.PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = flag
-        credentials = {"app_id": "ID", "app_secret": "SECRET"}
-        if business_login:
-            credentials["config_id"] = "config-1"
-        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": credentials}
+    def test_instagram_session_flow_uses_credentials_form(self, authenticated_client, workspace, settings, entrypoint):
+        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": {"app_id": "unused-for-session"}}
         if entrypoint == "connect":
             url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
+            response = authenticated_client.post(url, {"platform": "instagram"})
         else:
             account = SocialAccount.objects.create(
                 workspace=workspace, platform="instagram", account_platform_id="ig-1", account_name="Instagram"
             )
             url = reverse("social_accounts:reconnect", kwargs={"workspace_id": workspace.id, "account_id": account.id})
-        response = authenticated_client.post(url, {"platform": "instagram"})
+            response = authenticated_client.post(url)
         assert response.status_code == 302
-        query = parse_qs(urlparse(response.url).query)
-        assert query["client_id"] == ["ID"]
-        assert query["response_type"] == ["code"]
-        if business_login:
-            assert query["config_id"] == ["config-1"]
-            assert "scope" not in query
-        else:
-            scopes = query["scope"][0].split(",")
-            assert ("instagram_manage_messages" in scopes) is flag
-            assert {"pages_manage_metadata", "instagram_content_publish", "instagram_manage_comments"} <= set(scopes)
+        assert response.url == reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
 
     def test_get_shows_platform_grid(self, authenticated_client, workspace):
         url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
