@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 from django.core import signing
+from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -82,6 +83,44 @@ class TestInstagramSessionConnectView:
         assert save_account.call_args.kwargs["platform"] == "instagram"
         assert save_account.call_args.kwargs["access_token"] == '{"session": true}'
         assert b"secret" not in response.content
+
+    @pytest.mark.django_db
+    @patch("apps.social_accounts.views._get_provider_for_platform")
+    def test_session_connect_end_to_end_persists_only_encrypted_session(
+        self, get_provider, authenticated_client, workspace
+    ):
+        password = "do-not-store-this-password"
+        session_token = '{"sessionid":"instagram-session-cookie"}'
+        provider = MagicMock()
+        provider.create_session.return_value = OAuthTokens(access_token=session_token, token_type="Session")
+        provider.get_profile.return_value = AccountProfile(
+            platform_id="ig-e2e", name="E2E Account", handle="e2e_account"
+        )
+        get_provider.return_value = provider
+        url = reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
+
+        response = authenticated_client.post(
+            url,
+            {"username": "@e2e_account", "password": password, "verification_code": "123456"},
+        )
+
+        assert response.status_code == 302
+        provider.create_session.assert_called_once_with("e2e_account", password, verification_code="123456")
+        account = SocialAccount.objects.get(workspace=workspace, platform="instagram", account_platform_id="ig-e2e")
+        assert account.account_handle == "e2e_account"
+        assert account.oauth_access_token == session_token
+        assert account.connection_status == SocialAccount.ConnectionStatus.CONNECTED
+        assert password.encode() not in response.content
+
+        with connection.cursor() as cursor:
+            table = connection.ops.quote_name(SocialAccount._meta.db_table)
+            cursor.execute(
+                f"SELECT oauth_access_token FROM {table} WHERE id = %s",
+                [account.pk if connection.features.has_native_uuid_field else account.pk.hex],
+            )
+            stored_token = cursor.fetchone()[0]
+        assert stored_token != session_token
+        assert password not in str(stored_token)
 
 
 class TestOAuthState:
