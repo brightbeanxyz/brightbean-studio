@@ -23,7 +23,7 @@ from django_ratelimit.decorators import ratelimit
 from apps.common.validators import is_safe_url as _is_safe_url
 from apps.credentials.models import PlatformCredential, derive_is_configured
 from apps.members.decorators import require_permission
-from providers.exceptions import QuotaExceededError
+from providers.exceptions import InstagramLoginError, QuotaExceededError
 
 from .error_messages import quota_connect_error
 from .models import MastodonAppRegistration, PlatformVisibility, SocialAccount
@@ -592,12 +592,21 @@ def connect_instagram(request, workspace_id):
             expires_in=tokens.expires_in,
         )
         messages.success(request, f"Connected @{profile.handle or profile.name} on Instagram.")
+    except InstagramLoginError as exc:
+        # The provider has already reduced this to safe, actionable UI copy.
+        logger.warning("Instagram connection failed (code=%s)", exc.code)
+        messages.error(request, str(exc))
+        return render(
+            request,
+            "social_accounts/instagram_connect.html",
+            {"workspace_id": workspace_id},
+        )
     except Exception as exc:
-        # Authentication SDK exceptions may contain request data; keep logs credential-free.
+        # Other SDK/profile errors can include request data; never expose them.
         logger.warning("Instagram connection failed (%s)", type(exc).__name__)
         messages.error(
             request,
-            "Failed to connect Instagram account. Check your username, password, and 2FA code.",
+            "BrightBean couldn't finish connecting Instagram. Check the official Instagram app for security prompts, then try again. If it keeps failing, contact your administrator.",
         )
         return render(
             request,

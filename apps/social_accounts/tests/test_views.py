@@ -20,7 +20,7 @@ from apps.social_accounts.views import (
     _unsign_state,
     promote_meta_user_token,
 )
-from providers.exceptions import OAuthError
+from providers.exceptions import InstagramLoginError, OAuthError
 from providers.types import AccountProfile, OAuthTokens
 
 
@@ -83,6 +83,27 @@ class TestInstagramSessionConnectView:
         assert save_account.call_args.kwargs["platform"] == "instagram"
         assert save_account.call_args.kwargs["access_token"] == '{"session": true}'
         assert b"secret" not in response.content
+
+    @pytest.mark.django_db
+    @patch("apps.social_accounts.views._get_provider_for_platform")
+    def test_instagram_login_error_shows_actionable_safe_message(self, get_provider, authenticated_client, workspace):
+        provider = MagicMock()
+        provider.create_session.side_effect = InstagramLoginError(
+            "IG_CREDENTIALS_REJECTED",
+            "Instagram rejected these credentials. Check the username and password.",
+        )
+        get_provider.return_value = provider
+        url = reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
+
+        response = authenticated_client.post(
+            url,
+            {"username": "test_account", "password": "never-show-this", "verification_code": ""},
+        )
+
+        assert response.status_code == 200
+        assert b"Instagram rejected these credentials" in response.content
+        assert b"never-show-this" not in response.content
+        assert b"Failed to connect Instagram account" not in response.content
 
     @pytest.mark.django_db
     @patch("apps.social_accounts.views._get_provider_for_platform")

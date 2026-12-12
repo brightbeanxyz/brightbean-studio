@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .base import SocialProvider
-from .exceptions import APIError, MessagingError, OAuthError, PublishError
+from .exceptions import APIError, InstagramLoginError, MessagingError, OAuthError, PublishError
 from .meta_messaging import InstagramMessageBatch
 from .types import (
     AccountMetrics,
@@ -39,6 +39,75 @@ from .types import (
 
 logger = logging.getLogger(__name__)
 MAX_MEDIA_DOWNLOAD_BYTES = 100 * 1024 * 1024
+
+_INSTAGRAM_LOGIN_DIAGNOSES = (
+    (
+        ("BadPassword",),
+        "IG_PASSWORD_REJECTED",
+        "Instagram rejected the password. Verify it in the official Instagram app; if it works there, complete any security prompt and try again.",
+    ),
+    (
+        ("BadCredentials",),
+        "IG_CREDENTIALS_REJECTED",
+        "Instagram rejected the username/password combination. Check both fields and confirm you can sign in through Instagram's official app or website.",
+    ),
+    (
+        ("UserNotFound",),
+        "IG_USERNAME_NOT_FOUND",
+        "Instagram could not find that username. Check the username (without @) and try again.",
+    ),
+    (
+        ("TwoFactorRequired",),
+        "IG_2FA_REQUIRED",
+        "Instagram requires two-factor verification. Enter the current code from your authenticator or SMS and try again.",
+    ),
+    (
+        (
+            "ChallengeRequired",
+            "ChallengeRedirection",
+            "ChallengeSelfieCaptcha",
+            "ChallengeUnknownStep",
+            "CaptchaChallengeRequired",
+            "RecaptchaChallengeForm",
+            "SubmitPhoneNumberForm",
+            "SelectContactPointRecoveryForm",
+            "LegacyForceSetNewPasswordForm",
+        ),
+        "IG_SECURITY_CHECKPOINT",
+        "Instagram requires an account security check before allowing this login. Open Instagram in the official app or website, complete the prompt, then try again.",
+    ),
+    (
+        ("PleaseWaitFewMinutes", "RateLimitError", "ClientThrottledError"),
+        "IG_RATE_LIMITED",
+        "Instagram is temporarily limiting login attempts. Wait before retrying; repeated attempts can extend the block.",
+    ),
+    (
+        ("FeedbackRequired", "SentryBlock", "ProxyAddressIsBlocked", "AgeEligibilityError"),
+        "IG_ACCOUNT_RESTRICTED",
+        "Instagram blocked this login for a security or account restriction. Review alerts in the official app and try again later.",
+    ),
+    (
+        ("ClientConnectionError", "ClientRequestTimeout", "ClientIncompleteReadError"),
+        "IG_NETWORK_ERROR",
+        "BrightBean couldn't reach Instagram. Check the server's connection and try again.",
+    ),
+)
+
+
+def _diagnose_instagram_login_error(exc: Exception, exception_module: Any) -> InstagramLoginError:
+    """Convert private-library exceptions to safe, actionable UI copy."""
+    for exception_names, code, message in _INSTAGRAM_LOGIN_DIAGNOSES:
+        exception_types = tuple(
+            error_type
+            for name in exception_names
+            if isinstance((error_type := getattr(exception_module, name, None)), type)
+        )
+        if exception_types and isinstance(exc, exception_types):
+            return InstagramLoginError(code, message)
+    return InstagramLoginError(
+        "IG_LOGIN_UNKNOWN",
+        "Instagram login failed for an unrecognized reason. Sign in through Instagram's official app first; if it keeps failing, contact support with code IG_LOGIN_UNKNOWN.",
+    )
 
 
 def _import_instagrapi() -> Any:
@@ -108,9 +177,16 @@ class InstagramProvider(SocialProvider):
         cl = ig.Client()
         try:
             cl.login(username, password, verification_code=verification_code or "")
-        except Exception:
-            # Library/network exceptions can include request data; never expose credentials.
-            raise OAuthError("Instagram login failed. Check credentials, 2FA, or account checkpoint.") from None
+        except Exception as exc:
+            # Exception messages can contain request data; map only by type and
+            # never echo or log the library's raw payload.
+            error = _diagnose_instagram_login_error(exc, getattr(ig, "exceptions", None))
+            logger.warning(
+                "Instagram session login failed (code=%s, exception_type=%s)",
+                error.code,
+                type(exc).__name__,
+            )
+            raise error from None
 
         session_json = json.dumps(cl.get_settings())
         return OAuthTokens(

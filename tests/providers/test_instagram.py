@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from providers.exceptions import APIError, MessagingError, OAuthError, PublishError
+from providers.exceptions import APIError, InstagramLoginError, MessagingError, OAuthError, PublishError
 from providers.instagram import InstagramProvider
 from providers.types import AuthType, MediaType, PostType, PublishContent
 
@@ -54,10 +54,41 @@ class TestInstagramProvider(unittest.TestCase):
         mock_client = MagicMock()
         mock_client.login.side_effect = RuntimeError("request failed with password=secret-pass")
         mock_import.return_value = SimpleNamespace(Client=MagicMock(return_value=mock_client))
-        with self.assertRaises(OAuthError) as caught:
+        with self.assertRaises(InstagramLoginError) as caught:
             self.provider.create_session("myuser", "secret-pass")
+        self.assertEqual(caught.exception.code, "IG_LOGIN_UNKNOWN")
+        self.assertIn("unrecognized reason", str(caught.exception))
         self.assertNotIn("secret-pass", str(caught.exception))
+        self.assertNotIn("request failed", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__)
+
+    @patch("providers.instagram._import_instagrapi")
+    def test_login_errors_are_classified_safely(self, mock_import: MagicMock) -> None:
+        import instagrapi
+
+        cases = [
+            (instagrapi.exceptions.BadPassword, "IG_PASSWORD_REJECTED", "password"),
+            (instagrapi.exceptions.BadCredentials, "IG_CREDENTIALS_REJECTED", "username/password"),
+            (instagrapi.exceptions.UserNotFound, "IG_USERNAME_NOT_FOUND", "username"),
+            (instagrapi.exceptions.TwoFactorRequired, "IG_2FA_REQUIRED", "two-factor"),
+            (instagrapi.exceptions.ChallengeRequired, "IG_SECURITY_CHECKPOINT", "security check"),
+            (instagrapi.exceptions.RateLimitError, "IG_RATE_LIMITED", "temporarily limiting"),
+            (instagrapi.exceptions.ClientConnectionError, "IG_NETWORK_ERROR", "reach Instagram"),
+        ]
+        for error_type, expected_code, expected_text in cases:
+            with self.subTest(error=error_type.__name__):
+                mock_client = MagicMock()
+                mock_client.login.side_effect = error_type("sensitive-payload")
+                mock_import.return_value = SimpleNamespace(
+                    Client=MagicMock(return_value=mock_client),
+                    exceptions=instagrapi.exceptions,
+                )
+                with self.assertRaises(InstagramLoginError) as caught:
+                    self.provider.create_session("myuser", "secret-pass")
+                self.assertEqual(caught.exception.code, expected_code)
+                self.assertIn(expected_text, str(caught.exception))
+                self.assertNotIn("sensitive-payload", str(caught.exception))
+                self.assertNotIn("secret-pass", str(caught.exception))
 
     @patch("providers.instagram._import_instagrapi")
     def test_get_profile(self, mock_import: MagicMock) -> None:
