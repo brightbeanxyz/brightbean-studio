@@ -26,7 +26,9 @@ class TestInstagramProvider(unittest.TestCase):
         self.assertIn(PostType.REEL, self.provider.supported_post_types)
         self.assertIn(PostType.CAROUSEL, self.provider.supported_post_types)
         self.assertIn(PostType.STORY, self.provider.supported_post_types)
-        self.assertEqual(self.provider.supported_media_types, [MediaType.JPEG, MediaType.PNG, MediaType.MP4, MediaType.MOV])
+        self.assertEqual(
+            self.provider.supported_media_types, [MediaType.JPEG, MediaType.PNG, MediaType.MP4, MediaType.MOV]
+        )
         self.assertEqual(self.provider.required_scopes, [])
 
     def test_oauth_methods_raise(self) -> None:
@@ -132,9 +134,7 @@ class TestInstagramProvider(unittest.TestCase):
         mock_client.account_info.return_value = SimpleNamespace(
             pk=99, follower_count=500, following_count=100, media_count=42
         )
-        mock_client.media_comments.return_value = [
-            SimpleNamespace(pk=777, text="First!", user=SimpleNamespace(pk=99))
-        ]
+        mock_client.media_comments.return_value = [SimpleNamespace(pk=777, text="First!", user=SimpleNamespace(pk=99))]
         mock_client.media_info.return_value = SimpleNamespace(like_count=10, comment_count=2, view_count=100)
         mock_import.return_value = SimpleNamespace(Client=MagicMock(return_value=mock_client))
 
@@ -147,9 +147,7 @@ class TestInstagramProvider(unittest.TestCase):
         self.assertEqual(pm.comments, 2)
         self.assertEqual(pm.impressions, 100)
 
-        am = self.provider.get_account_metrics(
-            self.session_token, (datetime.now(UTC), datetime.now(UTC))
-        )
+        am = self.provider.get_account_metrics(self.session_token, (datetime.now(UTC), datetime.now(UTC)))
         self.assertEqual(am.followers, 500)
         self.assertEqual(am.extra["following"], 100)
         self.assertEqual(am.extra["posts_count"], 42)
@@ -157,13 +155,16 @@ class TestInstagramProvider(unittest.TestCase):
     @patch("providers.instagram._import_instagrapi")
     def test_messages_and_replies(self, mock_import: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.direct_threads_chunk.return_value = ([
-            SimpleNamespace(
-                id="t1",
-                users=[SimpleNamespace(pk=55, username="alice")],
-                messages=[SimpleNamespace(id="m1", user_id=55, text="Hi", timestamp=datetime.now(UTC))],
-            )
-        ], None)
+        mock_client.direct_threads_chunk.return_value = (
+            [
+                SimpleNamespace(
+                    id="t1",
+                    users=[SimpleNamespace(pk=55, username="alice")],
+                    messages=[SimpleNamespace(id="m1", user_id=55, text="Hi", timestamp=datetime.now(UTC))],
+                )
+            ],
+            None,
+        )
         mock_client.account_info.return_value = SimpleNamespace(pk=99)
         mock_client.user_medias.return_value = []
         mock_client.direct_send.return_value = SimpleNamespace(id="m2")
@@ -175,7 +176,9 @@ class TestInstagramProvider(unittest.TestCase):
         self.assertEqual(msgs[0].sender_name, "alice")
         self.assertEqual(msgs[0].message_type, "dm")
 
-        dm_reply = self.provider.reply_to_message(self.session_token, "m1", "Hey!", extra={"thread_id": "t1"})
+        dm_reply = self.provider.reply_to_message(
+            self.session_token, "m1", "Hey!", extra={"thread_id": "t1"}, human_agent=True
+        )
         self.assertEqual(dm_reply.platform_message_id, "m2")
 
         c_reply = self.provider.reply_to_comment(self.session_token, "c1", "Thanks!", extra={"media_id": "111"})

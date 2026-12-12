@@ -109,7 +109,10 @@ def test_instagram_connection_link_does_not_echo_login_error_or_password(client,
 
     assert response.status_code == 302
     assert b"private password" not in response.content
-    assert client.session["connection_link_error"] == "Failed to connect Instagram account. Check the credentials and 2FA code."
+    assert (
+        client.session["connection_link_error"]
+        == "Failed to connect Instagram account. Check the credentials and 2FA code."
+    )
 
 
 @pytest.mark.django_db

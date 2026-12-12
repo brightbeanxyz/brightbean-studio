@@ -45,6 +45,7 @@ def _import_instagrapi() -> Any:
     """Lazy-import instagrapi so environments without it can still import the module."""
     try:
         import instagrapi
+
         return instagrapi
     except ImportError as exc:
         raise ImportError(
@@ -177,7 +178,10 @@ class InstagramProvider(SocialProvider):
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise PublishError("Instagram media URL must use HTTPS and a public hostname.")
         try:
-            addresses = {result[4][0] for result in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)}
+            addresses = {
+                result[4][0]
+                for result in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+            }
         except OSError as exc:
             raise PublishError("Could not resolve the Instagram media URL host.") from exc
         if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
@@ -315,7 +319,7 @@ class InstagramProvider(SocialProvider):
     # Inbox / Messaging
     # ------------------------------------------------------------------
 
-    def get_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
+    def get_messages(self, access_token: str, since: datetime | None = None) -> InstagramMessageBatch:
         cl = self._get_client(access_token)
         results: list[InboxMessage] = []
         failures: list[str] = []
@@ -387,7 +391,10 @@ class InstagramProvider(SocialProvider):
         message_id: str,
         text: str,
         extra: dict | None = None,
+        *,
+        human_agent: bool = False,
     ) -> ReplyResult:
+        """Send a DM reply; ``human_agent`` is accepted for shared API compatibility."""
         cl = self._get_client(access_token)
         extra = extra or {}
         thread_id = extra.get("thread_id")

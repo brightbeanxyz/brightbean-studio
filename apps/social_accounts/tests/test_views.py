@@ -63,7 +63,9 @@ class TestInstagramSessionConnectView:
     @pytest.mark.django_db
     @patch("apps.social_accounts.views._create_or_update_account")
     @patch("apps.social_accounts.views._get_provider_for_platform")
-    def test_session_connect_persists_authenticated_profile(self, get_provider, save_account, authenticated_client, workspace):
+    def test_session_connect_persists_authenticated_profile(
+        self, get_provider, save_account, authenticated_client, workspace
+    ):
         provider = MagicMock()
         provider.create_session.return_value = OAuthTokens(access_token='{"session": true}', token_type="Session")
         provider.get_profile.return_value = AccountProfile(
