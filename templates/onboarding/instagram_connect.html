@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block auth_content %}
+<section class="mx-auto max-w-lg px-4 py-12">
+  <h1 class="mb-2 text-2xl font-semibold">Connect Instagram</h1>
+  <p class="mb-6 text-sm text-gray-600">Sign in with your Instagram username and password. Your password is used only to create an encrypted Instagram session.</p>
+  {% if error %}<p class="mb-4 rounded bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>{% endif %}
+  <form method="post" action="{% url 'onboarding:connection_instagram_submit' token=link.token %}" class="space-y-4">
+    {% csrf_token %}
+    <label class="block text-sm font-medium">Username
+      <input name="username" autocomplete="username" required class="mt-1 block w-full rounded border p-2">
+    </label>
+    <label class="block text-sm font-medium">Password
+      <input name="password" type="password" autocomplete="current-password" required class="mt-1 block w-full rounded border p-2">
+    </label>
+    <label class="block text-sm font-medium">2FA code <span class="font-normal text-gray-500">(if prompted)</span>
+      <input name="verification_code" inputmode="numeric" autocomplete="one-time-code" class="mt-1 block w-full rounded border p-2">
+    </label>
+    <div class="flex justify-between">
+      <a class="text-sm underline" href="{% url 'onboarding:connection_page' token=link.token %}">Cancel</a>
+      <button class="rounded bg-indigo-600 px-4 py-2 text-white" type="submit">Connect Instagram</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

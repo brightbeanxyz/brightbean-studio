@@ -7,7 +7,6 @@ rejects it with errCode=10007.
 """
 
 from unittest.mock import MagicMock, patch
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 from django.urls import reverse
@@ -36,25 +35,84 @@ def connection_link(db, workspace):
 @pytest.mark.django_db
 @pytest.mark.parametrize("flag", [False, True])
 @pytest.mark.parametrize("business_login", [False, True])
-def test_instagram_connection_link_uses_dm_scope_flag(client, connection_link, settings, flag, business_login):
+def test_instagram_connection_link_uses_session_form_not_meta_oauth(
+    client, connection_link, settings, flag, business_login
+):
     settings.PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = flag
-    credentials = {"app_id": "ID", "app_secret": "SECRET"}
-    if business_login:
-        credentials["config_id"] = "config-1"
-    settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": credentials}
+    settings.PLATFORM_CREDENTIALS_FROM_ENV = {
+        "instagram": {"app_id": "ID", "app_secret": "SECRET", "config_id": "config-1"}
+        if business_login
+        else {"app_id": "ID", "app_secret": "SECRET"}
+    }
     url = reverse("onboarding:connection_oauth_start", kwargs={"token": connection_link.token})
     response = client.post(url, {"platform": "instagram"})
     assert response.status_code == 302
-    query = parse_qs(urlparse(response.url).query)
-    assert query["client_id"] == ["ID"]
-    assert query["response_type"] == ["code"]
-    if business_login:
-        assert query["config_id"] == ["config-1"]
-        assert "scope" not in query
-    else:
-        scopes = query["scope"][0].split(",")
-        assert ("instagram_manage_messages" in scopes) is flag
-        assert {"pages_manage_metadata", "instagram_content_publish", "instagram_manage_comments"} <= set(scopes)
+    assert response.url == reverse("onboarding:connection_instagram", kwargs={"token": connection_link.token})
+    assert "connection_link_oauth" not in client.session
+
+
+@pytest.mark.django_db
+def test_instagram_connection_link_renders_credential_form(client, connection_link):
+    url = reverse("onboarding:connection_instagram", kwargs={"token": connection_link.token})
+    response = client.get(url)
+    assert response.status_code == 200
+    assert b'name="username"' in response.content
+    assert b'name="password"' in response.content
+    assert b'name="verification_code"' in response.content
+    submit_url = reverse("onboarding:connection_instagram_submit", kwargs={"token": connection_link.token})
+    assert submit_url.encode() in response.content
+
+
+@pytest.mark.django_db
+def test_instagram_connection_link_form_stores_session_and_usage(client, connection_link):
+    from unittest.mock import MagicMock
+
+    from apps.onboarding.models import ConnectionLinkUsage
+    from apps.social_accounts.models import SocialAccount
+    from providers.types import AccountProfile, OAuthTokens
+
+    tokens = OAuthTokens(access_token='{"uuids": "session"}', refresh_token="", token_type="Session")
+    provider = MagicMock()
+    provider.create_session.return_value = tokens
+    provider.get_profile.return_value = AccountProfile(platform_id="ig-42", name="Bean", handle="brightbean")
+    account = SocialAccount.objects.create(
+        workspace=connection_link.workspace,
+        platform="instagram",
+        account_platform_id="ig-42",
+        account_name="Bean",
+        oauth_access_token=tokens.access_token,
+    )
+    url = reverse("onboarding:connection_instagram_submit", kwargs={"token": connection_link.token})
+    with (
+        patch("apps.onboarding.views._get_provider_for_platform", return_value=provider),
+        patch("apps.onboarding.views._create_or_update_account", return_value=account) as save_account,
+    ):
+        response = client.post(url, {"username": "brightbean", "password": "private"})
+
+    assert response.status_code == 302
+    assert response.url == reverse("onboarding:connection_page", kwargs={"token": connection_link.token})
+    provider.create_session.assert_called_once_with("brightbean", "private", verification_code="")
+    save_account.assert_called_once()
+    assert save_account.call_args.kwargs["access_token"] == tokens.access_token
+    assert ConnectionLinkUsage.objects.filter(connection_link=connection_link, social_account=account).exists()
+
+
+@pytest.mark.django_db
+def test_instagram_connection_link_does_not_echo_login_error_or_password(client, connection_link):
+    from unittest.mock import MagicMock
+
+    provider = MagicMock()
+    provider.create_session.side_effect = RuntimeError("private password leaked")
+    url = reverse("onboarding:connection_instagram_submit", kwargs={"token": connection_link.token})
+    with patch("apps.onboarding.views._get_provider_for_platform", return_value=provider):
+        response = client.post(url, {"username": "brightbean", "password": "private"})
+
+    assert response.status_code == 302
+    assert b"private password" not in response.content
+    assert (
+        client.session["connection_link_error"]
+        == "Failed to connect Instagram account. Check the credentials and 2FA code."
+    )
 
 
 @pytest.mark.django_db
@@ -176,48 +234,3 @@ class TestConnectionLinkPageTokens:
         error = client.session["connection_link_error"]
         assert "Page Two" in error
         assert "Page One" not in error
-
-    @pytest.mark.parametrize("promoted,expiry_seconds", [(True, 5184000), (False, 3600)])
-    def test_instagram_link_preserves_separate_credentials_for_all_channels(
-        self, client, workspace, connection_link, promoted, expiry_seconds
-    ):
-        from apps.social_accounts.models import SocialAccount
-
-        started = timezone.now()
-        nonce = "nonce-instagram"
-        state = _sign_connection_link_state(workspace.id, "instagram", connection_link.token, nonce)
-        session = client.session
-        session[CONNECTION_LINK_OAUTH_SESSION_KEY] = {
-            "nonce": nonce,
-            "workspace_id": str(workspace.id),
-            "platform": "instagram",
-            "token": connection_link.token,
-        }
-        session.save()
-        provider = MagicMock()
-        provider.get_user_pages.return_value = [
-            {"id": f"ig-{i}", "name": f"Channel {i}", "access_token": f"page-{i}"} for i in range(5)
-        ]
-        user_tokens = OAuthTokens(access_token="user", expires_in=expiry_seconds)
-        with (
-            patch("apps.onboarding.views._get_provider_for_platform", return_value=provider),
-            patch("apps.onboarding.views.promote_meta_user_token", return_value=(user_tokens, promoted)),
-            patch("apps.social_accounts.views.subscribe_account_webhooks_task"),
-        ):
-            response = client.get(
-                reverse("onboarding:oauth_callback", kwargs={"platform": "instagram"}),
-                {
-                    "code": "code",
-                    "state": state,
-                },
-            )
-        assert response.status_code == 302
-        assert SocialAccount.objects.filter(workspace=workspace).count() == 5
-        for i in range(5):
-            account = SocialAccount.objects.get(workspace=workspace, account_platform_id=f"ig-{i}")
-            assert account.oauth_access_token == f"page-{i}"
-            assert account.oauth_facebook_user_access_token == "user"
-            assert started + timezone.timedelta(seconds=expiry_seconds) <= account.facebook_user_token_expires_at
-            assert account.facebook_user_token_expires_at <= timezone.now() + timezone.timedelta(seconds=expiry_seconds)
-            assert (account.token_expires_at is None) == promoted
-            assert account.connection_status == "connected"

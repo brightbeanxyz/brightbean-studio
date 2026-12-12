@@ -51,6 +51,16 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
 
     if account.needs_reconnect or not account.oauth_access_token:
         return blocked("Reconnect this account before sending DMs.")
+    if account.platform == "instagram":
+        # instagrapi sessions send replies directly; Meta Page scopes, Page
+        # linkage, and Graph API reply windows do not apply to this provider.
+        recipient = recipient_id(message)
+        if not recipient:
+            return blocked("The original message is missing its sender ID.")
+        if recipient == str(account.account_platform_id):
+            return blocked("This activity was authored by the business rather than a customer.")
+        result.update(can_send=True, window="unrestricted")
+        return result
     if account.instagram_dm_permission_request_disabled:
         return blocked(
             "Instagram DM access is unavailable for this connection. Contact your administrator to enable it."

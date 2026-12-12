@@ -34,6 +34,26 @@ class Command(BaseCommand):
         def check(name, ok, detail):
             checks.append({"name": name, "ok": ok, "detail": detail})
 
+        # instagrapi authenticates with a persisted mobile session and polls
+        # the inbox; it has no Meta OAuth scopes, linked Page, or webhook API.
+        from providers.types import AuthType
+
+        if provider.auth_type == AuthType.SESSION:
+            from apps.social_accounts.webhooks import clear_subscription_state
+
+            check("Authentication", True, "Instagram session is configured.")
+            check("Inbox delivery", True, "Messages and comments are fetched by polling; Meta webhooks are not used.")
+            if options["refresh_scopes"]:
+                SocialAccount.objects.filter(pk=account.pk).update(missing_scopes=[])
+            clear_subscription_state(account)
+            report = {"account_id": str(account.id), "instagram_id": account.account_platform_id, "checks": checks}
+            if options["json"]:
+                self.stdout.write(json.dumps(report))
+            else:
+                for item in checks:
+                    self.stdout.write(f"{item['name']}: ok. {item['detail']}")
+            return
+
         check("linked Page", bool(account.webhook_target_id), "Reconnect Instagram if the linked Page ID is missing.")
         check(
             "Page messaging task",

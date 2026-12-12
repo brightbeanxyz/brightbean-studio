@@ -58,7 +58,7 @@ def permission_error(code=10):
 def test_new_credential_is_encrypted_and_does_not_replace_page(account):
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT oauth_facebook_user_access_token FROM social_accounts_social_account WHERE id=%s", [account.pk]
+            "SELECT oauth_facebook_user_access_token FROM social_accounts_social_account WHERE id=%s", [account.pk.hex]
         )
         stored = cursor.fetchone()[0]
     assert stored != "USER-TOKEN"
@@ -397,20 +397,25 @@ def test_disabled_analytics_hides_checking_on_cards_and_stops_existing_poll(clie
     assert b"every 3s" in client.get(list_url).content
 
 
-def test_user_permission_api_reads_person_statuses():
-    provider = InstagramProvider({"client_id": "app", "client_secret": "secret"})
-    provider._request = MagicMock(
-        return_value=MagicMock(
-            json=MagicMock(
-                return_value={
-                    "data": [
-                        {"permission": "instagram_manage_insights", "status": "granted"},
-                        {"permission": "other", "status": "declined"},
-                    ]
-                }
-            )
-        )
+def test_instagram_analytics_uses_session_auth_without_meta_scopes():
+    from providers.types import AuthType
+
+    provider = InstagramProvider()
+    assert provider.auth_type == AuthType.SESSION
+    assert provider.required_scopes == []
+    assert provider.account_metrics_supports_date_range is False
+    assert not hasattr(provider, "get_user_granted_scopes")
+
+
+def test_session_reconnect_clears_legacy_meta_analytics_credentials(account):
+    updated = _create_or_update_account(
+        workspace_id=account.workspace_id,
+        platform="instagram",
+        profile=AccountProfile(platform_id=account.account_platform_id, name="Channel"),
+        access_token='{"uuids": "session"}',
     )
-    assert provider.get_user_granted_scopes("USER") == {"instagram_manage_insights"}
-    assert provider._request.call_args.args[1].endswith("/me/permissions")
-    assert provider._request.call_args.kwargs["access_token"] == "USER"
+    updated.refresh_from_db()
+    assert updated.oauth_access_token == '{"uuids": "session"}'
+    assert updated.oauth_facebook_user_access_token == ""
+    assert updated.facebook_user_token_expires_at is None
+    assert updated.analytics_status == "checking"

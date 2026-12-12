@@ -36,7 +36,7 @@ def customer_dm(inbox_account):
     return create
 
 
-@pytest.mark.parametrize("platform", ["facebook", "instagram", "instagram_login"])
+@pytest.mark.parametrize("platform", ["facebook", "instagram_login"])
 @pytest.mark.parametrize(
     "age,web,enabled,allowed",
     [
@@ -118,27 +118,17 @@ def test_missing_scope_and_page_task_have_actionable_errors(customer_dm, inbox_a
     assert "Page" in reply_eligibility(message)["reason"]
 
 
-@pytest.mark.parametrize("flag", [False, True])
-def test_instagram_missing_message_grant_has_appropriate_next_step(customer_dm, inbox_account, settings, flag):
-    settings.PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = flag
+def test_instagram_session_replies_without_meta_scopes_page_or_window(customer_dm, inbox_account, user):
     inbox_account.platform = "instagram"
-    inbox_account.webhook_target_id = "page-1"
+    inbox_account.webhook_target_id = ""
     inbox_account.missing_scopes = ["instagram_manage_messages"]
+    inbox_account.messaging_access = False
     inbox_account.save()
-    message = customer_dm()
+    message = customer_dm(age=30)
     result = reply_eligibility(message)
-    assert not result["can_send"]
-    assert ("Reconnect" in result["reason"]) is flag
-    assert ("administrator" in result["reason"]) is not flag
+    assert result["can_send"], result
+    assert result["window"] == "unrestricted"
 
-
-def test_instagram_granted_message_scope_can_send_with_requests_disabled(customer_dm, inbox_account, settings, user):
-    settings.PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = False
-    inbox_account.platform = "instagram"
-    inbox_account.webhook_target_id = "page-1"
-    inbox_account.save()
-    message = customer_dm()
-    assert reply_eligibility(message)["can_send"]
     provider = MagicMock()
     provider.reply_to_message.return_value = SimpleNamespace(platform_message_id="sent-1")
     reply = create_reply_draft(message=message, body="Thanks", author=user)
