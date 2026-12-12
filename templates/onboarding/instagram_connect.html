@@ -2,8 +2,8 @@
 
 {% block auth_content %}
 <section class="mx-auto max-w-lg px-4 py-12">
-  <h1 class="mb-2 text-2xl font-semibold">Connect Instagram</h1>
-  <p class="mb-6 text-sm text-gray-600">Sign in with your Instagram username and password. Your password is used only to create an encrypted Instagram session.</p>
+  <h1 class="mb-2 text-2xl font-semibold">Connect Instagram (instagrapi)</h1>
+  <p class="mb-6 text-sm text-gray-600">Sign in with your Instagram username and password. This uses instagrapi's private API, separately from the Meta/Facebook login. Your password is used only to create an encrypted Instagram session.</p>
   {% if error %}<p class="mb-4 rounded bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>{% endif %}
   <form method="post" action="{% url 'onboarding:connection_instagram_submit' token=link.token %}" class="space-y-4">
     {% csrf_token %}
@@ -18,7 +18,7 @@
     </label>
     <div class="flex justify-between">
       <a class="text-sm underline" href="{% url 'onboarding:connection_page' token=link.token %}">Cancel</a>
-      <button class="rounded bg-indigo-600 px-4 py-2 text-white" type="submit">Connect Instagram</button>
+      <button class="rounded bg-indigo-600 px-4 py-2 text-white" type="submit">Connect Instagram (instagrapi)</button>
     </div>
   </form>
 </section>

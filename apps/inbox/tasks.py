@@ -299,7 +299,7 @@ class InboxSyncEngine:
         now = timezone.now()
         fields = ["inbox_last_polled_at"]
         account.inbox_last_polled_at = now
-        if imported and account.platform == "instagram" and instagram_dm_poll_state is not None:
+        if imported and account.platform in ("instagram", "instagram_session") and instagram_dm_poll_state is not None:
             account.instagram_dm_poll_state = instagram_dm_poll_state
             fields.append("instagram_dm_poll_state")
         if imported and account.platform == "youtube":
@@ -335,7 +335,7 @@ class InboxSyncEngine:
 
         try:
             credentials = _resolve_publish_credentials(account)
-            if account.platform == "instagram":
+            if account.platform in ("instagram", "instagram_session"):
                 credentials["instagram_dm_poll_state"] = account.instagram_dm_poll_state
             provider = get_provider(account.platform, credentials)
         except ValueError:

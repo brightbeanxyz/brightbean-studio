@@ -105,8 +105,9 @@ def _resolve_publish_credentials(account):
             )
     elif platform == "facebook":
         credentials["page_id"] = account.account_platform_id
-    elif platform in ("instagram", "instagram_login"):
-        credentials["ig_user_id"] = account.account_platform_id
+    elif platform in ("instagram", "instagram_login", "instagram_session"):
+        if platform != "instagram_session":
+            credentials["ig_user_id"] = account.account_platform_id
         if platform == "instagram":
             credentials["page_id"] = account.webhook_target_id
             credentials["missing_scopes"] = account.missing_scopes
@@ -978,6 +979,7 @@ class PublishEngine:
         if media_count > 1 and platform in (
             "instagram",
             "instagram_login",
+            "instagram_session",
             "threads",
         ):
             return PostType.CAROUSEL
@@ -989,7 +991,7 @@ class PublishEngine:
             # platform rules above, rather than leaving each Instagram provider
             # to translate PostType.VIDEO on its own (which instagram_login
             # failed to do, publishing the .mp4 as image_url).
-            if platform in ("instagram", "instagram_login"):
+            if platform in ("instagram", "instagram_login", "instagram_session"):
                 return PostType.REEL
             return PostType.VIDEO
         if first_media_type == "image":

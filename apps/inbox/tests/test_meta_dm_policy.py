@@ -118,8 +118,18 @@ def test_missing_scope_and_page_task_have_actionable_errors(customer_dm, inbox_a
     assert "Page" in reply_eligibility(message)["reason"]
 
 
-def test_instagram_session_replies_without_meta_scopes_page_or_window(customer_dm, inbox_account, user):
+def test_meta_instagram_still_requires_its_message_permission(customer_dm, inbox_account):
     inbox_account.platform = "instagram"
+    inbox_account.webhook_target_id = "linked-page"
+    inbox_account.missing_scopes = ["instagram_manage_messages"]
+    inbox_account.save()
+    result = reply_eligibility(customer_dm(age=1))
+    assert not result["can_send"]
+    assert "permission" in result["reason"].lower()
+
+
+def test_instagram_session_replies_without_meta_scopes_page_or_window(customer_dm, inbox_account, user):
+    inbox_account.platform = "instagram_session"
     inbox_account.webhook_target_id = ""
     inbox_account.missing_scopes = ["instagram_manage_messages"]
     inbox_account.messaging_access = False

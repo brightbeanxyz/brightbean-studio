@@ -60,6 +60,7 @@ PLATFORM_DAILY_POST_LIMIT: dict[str, int] = {
     "facebook": 200,
     "instagram": 25,
     "instagram_login": 25,
+    "instagram_session": 25,
     "tiktok": 15,
     "youtube": 50,
     "pinterest": 100,

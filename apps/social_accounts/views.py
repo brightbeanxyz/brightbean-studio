@@ -235,7 +235,7 @@ def connect_platform(request, workspace_id):
         return redirect("social_accounts:connect", workspace_id=workspace_id)
 
     # Special auth flows
-    if platform == PlatformCredential.Platform.INSTAGRAM:
+    if platform == PlatformCredential.Platform.INSTAGRAM_SESSION:
         return redirect("social_accounts:connect_instagram", workspace_id=workspace_id)
     if platform == PlatformCredential.Platform.BLUESKY:
         return redirect("social_accounts:connect_bluesky", workspace_id=workspace_id)
@@ -557,7 +557,7 @@ def select_account(request):
 @login_required
 @require_permission("manage_social_accounts")
 def connect_instagram(request, workspace_id):
-    """Connect an Instagram account via username + password (instagrapi session)."""
+    """Connect an Instagram (instagrapi) session account."""
     if request.method == "GET":
         return render(
             request,
@@ -579,13 +579,13 @@ def connect_instagram(request, workspace_id):
         )
 
     try:
-        provider = _get_provider_for_platform(PlatformCredential.Platform.INSTAGRAM, request.org.id)
+        provider = _get_provider_for_platform(PlatformCredential.Platform.INSTAGRAM_SESSION, request.org.id)
         tokens = provider.create_session(username, password, verification_code=verification_code)
         profile = provider.get_profile(tokens.access_token)
 
         _create_or_update_account(
             workspace_id=workspace_id,
-            platform=PlatformCredential.Platform.INSTAGRAM,
+            platform=PlatformCredential.Platform.INSTAGRAM_SESSION,
             profile=profile,
             access_token=tokens.access_token,
             refresh_token=tokens.refresh_token,
@@ -824,7 +824,7 @@ def reconnect(request, workspace_id, account_id):
     account = get_object_or_404(SocialAccount.objects.for_workspace(workspace_id), id=account_id)
     platform = account.platform
 
-    if platform == PlatformCredential.Platform.INSTAGRAM:
+    if platform == PlatformCredential.Platform.INSTAGRAM_SESSION:
         return redirect("social_accounts:connect_instagram", workspace_id=workspace_id)
     if platform == PlatformCredential.Platform.BLUESKY:
         return redirect("social_accounts:connect_bluesky", workspace_id=workspace_id)
@@ -1085,11 +1085,9 @@ def _create_or_update_account(
 
     analytics_defaults = {}
     if platform == "instagram":
-        # Instagram now stores an instagrapi session in oauth_access_token.
-        # Discard any stale Meta/Page OAuth companion credentials on reconnect.
+        # Reset analytics status on a fresh Meta grant while retaining the
+        # Facebook user token that authorizes Page-backed Instagram insights.
         analytics_defaults = {
-            "oauth_facebook_user_access_token": "",
-            "facebook_user_token_expires_at": None,
             "analytics_status": SocialAccount.AnalyticsStatus.CHECKING,
             "analytics_error_reason": "",
             "analytics_needs_reconnect": False,
@@ -1107,8 +1105,7 @@ def _create_or_update_account(
         if authorizing_user is not None:
             analytics_defaults["youtube_authorized_by"] = authorizing_user
     if platform == "instagram" and facebook_user_access_token is not None:
-        # Retain compatibility for older callers only; the new session-login
-        # path never supplies this field and deliberately clears stale values.
+        # Meta Instagram's Page-backed analytics use a separate Facebook user token.
         from django.utils.dateparse import parse_datetime
 
         if isinstance(facebook_user_token_expires_at, str):

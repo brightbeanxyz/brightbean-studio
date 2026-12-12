@@ -80,6 +80,7 @@
             " class="
                 {% if value == 'facebook' %}bg-blue-50 text-blue-600
                 {% elif value == 'instagram' %}bg-gradient-to-br from-purple-50 to-pink-50 text-pink-600
+                {% elif value == 'instagram_login' or value == 'instagram_session' %}bg-gradient-to-br from-purple-50 to-pink-50 text-pink-600
                 {% elif value == 'linkedin_personal' %}bg-blue-50 text-blue-700
                 {% elif value == 'linkedin_company' %}bg-blue-50 text-blue-700
                 {% elif value == 'tiktok' %}bg-stone-900 text-white
@@ -101,6 +102,8 @@
                 <div style="font-size: 0.75rem; color: var(--text-tertiary); margin-top: 1px;">
                     {% if value == 'facebook' %}Pages &amp; Groups
                     {% elif value == 'instagram' %}Business &amp; Creator
+                    {% elif value == 'instagram_login' %}Sign in with Instagram &middot; no Facebook needed
+                    {% elif value == 'instagram_session' %}Sign in via instagrapi
                     {% elif value == 'linkedin_personal' %}Personal profile
                     {% elif value == 'linkedin_company' %}Company pages
                     {% elif value == 'tiktok' %}Video content

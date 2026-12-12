@@ -1,4 +1,4 @@
-"""Session-based Instagram uses polling instead of Meta OAuth webhooks."""
+"""Instagram (instagrapi) sessions use polling, not Meta OAuth webhooks."""
 
 from io import StringIO
 
@@ -7,7 +7,7 @@ from django.core.management import call_command
 
 from apps.social_accounts.models import SocialAccount
 from apps.social_accounts.webhooks import subscribe_account_webhooks
-from providers.instagram import InstagramProvider
+from providers.instagram_session import InstagramSessionProvider
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def instagram_account(db, organization):
     workspace = Workspace.objects.create(name="Instagram session workspace", organization=organization)
     return SocialAccount.objects.create(
         workspace=workspace,
-        platform="instagram",
+        platform="instagram_session",
         account_platform_id="ig-1",
         account_name="Instagram",
         oauth_access_token='{"uuids":{}}',
@@ -53,7 +53,7 @@ def test_instagram_diagnostic_reports_session_polling_without_graph_checks(insta
 
 @pytest.mark.django_db
 def test_instagram_session_clears_obsolete_webhook_state(instagram_account):
-    provider = InstagramProvider()
+    provider = InstagramSessionProvider()
     assert provider.auth_type.value == "session"
     assert provider.webhooks_supported is False
     assert subscribe_account_webhooks(instagram_account) is False

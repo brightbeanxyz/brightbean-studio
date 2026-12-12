@@ -388,6 +388,7 @@ class SocialAccount(models.Model):
         "facebook": 63206,
         "instagram": 2200,
         "instagram_login": 2200,
+        "instagram_session": 2200,
         "linkedin_personal": 3000,
         "linkedin_company": 3000,
         "tiktok": 2200,
@@ -504,6 +505,7 @@ class SocialAccount(models.Model):
             PlatformCredential.Platform.LINKEDIN_COMPANY,
             PlatformCredential.Platform.MASTODON,
             PlatformCredential.Platform.INSTAGRAM_LOGIN,
+            PlatformCredential.Platform.INSTAGRAM_SESSION,
         }
 
     @property
@@ -551,6 +553,7 @@ class SocialAccount(models.Model):
             "facebook": "f",
             "instagram": "ig",
             "instagram_login": "ig",
+            "instagram_session": "ig",
             "linkedin_personal": "in",
             "linkedin_company": "in",
             "tiktok": "tk",

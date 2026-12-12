@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block page_title %}Connect Instagram{% endblock %}
+{% block page_title %}Connect Instagram (instagrapi){% endblock %}
 {% block content %}
 <div class="max-w-lg">
     <!-- Header -->
@@ -12,9 +12,9 @@
             <div class="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center text-pink-500">
                 {% include "social_accounts/partials/_platform_icon.html" with platform="instagram" size="5" %}
             </div>
-            <h2 class="text-xl font-semibold text-stone-900">Connect Instagram</h2>
+            <h2 class="text-xl font-semibold text-stone-900">Connect Instagram (instagrapi)</h2>
         </div>
-        <p class="text-sm text-stone-500">Sign in with your Instagram username and password. Your session is stored securely.</p>
+        <p class="text-sm text-stone-500">Sign in with your Instagram username and password. This uses instagrapi's private API; the Meta/Facebook login remains a separate option. Your session is stored securely.</p>
     </div>
 
     <form method="post" action="{% url 'social_accounts:connect_instagram' workspace_id=workspace_id %}" class="space-y-5">

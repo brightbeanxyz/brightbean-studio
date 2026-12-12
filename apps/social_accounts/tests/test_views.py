@@ -80,7 +80,7 @@ class TestInstagramSessionConnectView:
         assert response.status_code == 302
         provider.create_session.assert_called_once_with("test_account", " secret ", verification_code="123456")
         save_account.assert_called_once()
-        assert save_account.call_args.kwargs["platform"] == "instagram"
+        assert save_account.call_args.kwargs["platform"] == "instagram_session"
         assert save_account.call_args.kwargs["access_token"] == '{"session": true}'
         assert b"secret" not in response.content
 
@@ -127,7 +127,9 @@ class TestInstagramSessionConnectView:
 
         assert response.status_code == 302
         provider.create_session.assert_called_once_with("e2e_account", password, verification_code="123456")
-        account = SocialAccount.objects.get(workspace=workspace, platform="instagram", account_platform_id="ig-e2e")
+        account = SocialAccount.objects.get(
+            workspace=workspace, platform="instagram_session", account_platform_id="ig-e2e"
+        )
         assert account.account_handle == "e2e_account"
         assert account.oauth_access_token == session_token
         assert account.connection_status == SocialAccount.ConnectionStatus.CONNECTED
@@ -313,25 +315,63 @@ class TestAccountListView:
 @pytest.mark.django_db
 class TestConnectPlatformView:
     @pytest.mark.parametrize("entrypoint", ["connect", "reconnect"])
-    def test_instagram_session_flow_uses_credentials_form(self, authenticated_client, workspace, settings, entrypoint):
-        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": {"app_id": "unused-for-session"}}
+    def test_instagram_session_flow_uses_credentials_form(self, authenticated_client, workspace, entrypoint):
         if entrypoint == "connect":
             url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
-            response = authenticated_client.post(url, {"platform": "instagram"})
+            response = authenticated_client.post(url, {"platform": "instagram_session"})
         else:
             account = SocialAccount.objects.create(
-                workspace=workspace, platform="instagram", account_platform_id="ig-1", account_name="Instagram"
+                workspace=workspace,
+                platform="instagram_session",
+                account_platform_id="ig-1",
+                account_name="Instagram Session",
             )
             url = reverse("social_accounts:reconnect", kwargs={"workspace_id": workspace.id, "account_id": account.id})
             response = authenticated_client.post(url)
         assert response.status_code == 302
         assert response.url == reverse("social_accounts:connect_instagram", kwargs={"workspace_id": workspace.id})
 
-    def test_get_shows_platform_grid(self, authenticated_client, workspace):
+    @pytest.mark.parametrize("entrypoint", ["connect", "reconnect"])
+    def test_meta_instagram_flow_keeps_oauth(self, authenticated_client, workspace, settings, entrypoint):
+        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": {"app_id": "meta-app", "app_secret": "meta-secret"}}
+        provider = MagicMock()
+        provider.get_auth_url.return_value = "https://www.facebook.com/dialog/oauth?client_id=meta-app"
+        with (
+            patch("apps.social_accounts.views._get_provider_for_platform", return_value=provider),
+            patch("apps.social_accounts.views.apply_analytics_scope_flag"),
+        ):
+            if entrypoint == "connect":
+                url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
+                response = authenticated_client.post(url, {"platform": "instagram"})
+            else:
+                account = SocialAccount.objects.create(
+                    workspace=workspace,
+                    platform="instagram",
+                    account_platform_id="ig-meta-1",
+                    account_name="Meta Instagram",
+                )
+                url = reverse(
+                    "social_accounts:reconnect",
+                    kwargs={"workspace_id": workspace.id, "account_id": account.id},
+                )
+                response = authenticated_client.post(url)
+
+        assert response.status_code == 302
+        assert response.url.startswith("https://www.facebook.com/dialog/oauth")
+        provider.get_auth_url.assert_called_once()
+        assert authenticated_client.session[OAUTH_SESSION_KEY]["platform"] == "instagram"
+
+    def test_get_shows_meta_and_instagrapi_as_separate_platform_choices(
+        self, authenticated_client, workspace, settings
+    ):
+        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"instagram": {"app_id": "meta-app", "app_secret": "meta-secret"}}
         url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
         response = authenticated_client.get(url)
         assert response.status_code == 200
         assert b"Connect a Platform" in response.content
+        assert b"Instagram (instagrapi)" in response.content
+        assert b'value="instagram"' in response.content
+        assert b'value="instagram_session"' in response.content
 
     def test_post_invalid_platform(self, authenticated_client, workspace):
         url = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})

@@ -70,6 +70,18 @@ def test_account_metrics_to_dict_instagram_emits_followers_not_profile_visits():
     assert "follows" not in out
 
 
+def test_instagram_session_view_count_maps_to_views_not_impressions():
+    from apps.analytics.tasks import _post_metrics_to_dict
+    from providers.types import PostMetrics
+
+    out = _post_metrics_to_dict(PostMetrics(impressions=123, likes=4, comments=2), "instagram_session")
+
+    assert out["views"] == 123.0
+    assert "impressions" not in out
+    assert out["likes"] == 4.0
+    assert out["comments"] == 2.0
+
+
 def test_account_metrics_to_dict_skips_followers_when_none():
     """A failed IG profile fetch yields followers=None; the mapper must skip it so
     no spurious 0-followers snapshot poisons the growth series."""

@@ -147,6 +147,10 @@ DEFAULT_BACKFILL_DAYS = 90
 # native fields into different ``PostMetrics`` slots — these overrides realign
 # them with the keys the UI queries from ``PLATFORM_METRICS``.
 _POST_FIELD_OVERRIDES: dict[str, dict[str, str]] = {
+    "instagram_session": {
+        # instagrapi returns view_count in the generic impressions field.
+        "impressions": "views",
+    },
     "threads": {
         # providers/threads.py:419-423 stuffs views/replies/reposts into the
         # impressions/comments/shares dataclass fields.
@@ -587,7 +591,9 @@ _POST_NON_CADENCE_METRICS_BY_PLATFORM: dict[str, frozenset[str]] = {
     "youtube": frozenset({"watch_time", "avg_view_pct", "shares"}),
 }
 
-_FOLLOWER_TOTAL_REFRESH_PLATFORMS: frozenset[str] = frozenset({"facebook", "instagram", "instagram_login"})
+_FOLLOWER_TOTAL_REFRESH_PLATFORMS: frozenset[str] = frozenset(
+    {"facebook", "instagram", "instagram_login", "instagram_session"}
+)
 
 
 def _needs_empty_follower_count_refresh(account) -> bool:
@@ -901,7 +907,9 @@ def _has_unusable_platform_post_id(post, platform: str) -> bool:
     A publish that half-failed can leave our own row id in the field; calling
     Meta with it is guaranteed to fail, so skip without spending the request.
     """
-    if platform in {"facebook", "instagram", "instagram_login"} and _looks_like_uuid(post.platform_post_id):
+    if platform in {"facebook", "instagram", "instagram_login", "instagram_session"} and _looks_like_uuid(
+        post.platform_post_id
+    ):
         logger.warning(
             "Skipping %s analytics for PlatformPost %s because platform_post_id looks like an internal UUID.",
             platform,

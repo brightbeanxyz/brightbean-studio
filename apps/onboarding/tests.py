@@ -35,20 +35,32 @@ def connection_link(db, workspace):
 @pytest.mark.django_db
 @pytest.mark.parametrize("flag", [False, True])
 @pytest.mark.parametrize("business_login", [False, True])
-def test_instagram_connection_link_uses_session_form_not_meta_oauth(
-    client, connection_link, settings, flag, business_login
-):
+def test_instagram_connection_link_keeps_meta_oauth(client, connection_link, settings, flag, business_login):
     settings.PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = flag
     settings.PLATFORM_CREDENTIALS_FROM_ENV = {
         "instagram": {"app_id": "ID", "app_secret": "SECRET", "config_id": "config-1"}
         if business_login
         else {"app_id": "ID", "app_secret": "SECRET"}
     }
+    provider = MagicMock()
+    provider.get_auth_url.return_value = "https://www.facebook.com/dialog/oauth?client_id=ID"
     url = reverse("onboarding:connection_oauth_start", kwargs={"token": connection_link.token})
-    response = client.post(url, {"platform": "instagram"})
+    with patch("apps.onboarding.views._get_provider_for_platform", return_value=provider):
+        response = client.post(url, {"platform": "instagram"})
+
+    assert response.status_code == 302
+    assert response.url.startswith("https://www.facebook.com/dialog/oauth")
+    provider.get_auth_url.assert_called_once()
+    assert client.session[CONNECTION_LINK_OAUTH_SESSION_KEY]["platform"] == "instagram"
+
+
+@pytest.mark.django_db
+def test_instagram_session_connection_link_uses_instagram_session_form(client, connection_link):
+    url = reverse("onboarding:connection_oauth_start", kwargs={"token": connection_link.token})
+    response = client.post(url, {"platform": "instagram_session"})
     assert response.status_code == 302
     assert response.url == reverse("onboarding:connection_instagram", kwargs={"token": connection_link.token})
-    assert "connection_link_oauth" not in client.session
+    assert CONNECTION_LINK_OAUTH_SESSION_KEY not in client.session
 
 
 @pytest.mark.django_db
@@ -77,7 +89,7 @@ def test_instagram_connection_link_form_stores_session_and_usage(client, connect
     provider.get_profile.return_value = AccountProfile(platform_id="ig-42", name="Bean", handle="brightbean")
     account = SocialAccount.objects.create(
         workspace=connection_link.workspace,
-        platform="instagram",
+        platform="instagram_session",
         account_platform_id="ig-42",
         account_name="Bean",
         oauth_access_token=tokens.access_token,
@@ -93,6 +105,7 @@ def test_instagram_connection_link_form_stores_session_and_usage(client, connect
     assert response.url == reverse("onboarding:connection_page", kwargs={"token": connection_link.token})
     provider.create_session.assert_called_once_with("brightbean", "private", verification_code="")
     save_account.assert_called_once()
+    assert save_account.call_args.kwargs["platform"] == "instagram_session"
     assert save_account.call_args.kwargs["access_token"] == tokens.access_token
     assert ConnectionLinkUsage.objects.filter(connection_link=connection_link, social_account=account).exists()
 

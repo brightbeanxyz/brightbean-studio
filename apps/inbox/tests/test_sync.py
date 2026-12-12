@@ -77,7 +77,10 @@ def test_first_message_on_quiet_account_still_notifies(connected_account):
         notify_new.assert_called_once()
 
 
-def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account):
+@pytest.mark.parametrize("platform", ["instagram", "instagram_session"])
+def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, platform):
+    connected_account.platform = platform
+    connected_account.save(update_fields=["platform"])
     from providers.meta_messaging import InstagramMessageBatch
 
     connected_account.oauth_access_token = '{"session":true}'

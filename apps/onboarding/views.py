@@ -324,8 +324,8 @@ def connection_oauth_start(request, token):
     ):
         return redirect("onboarding:connection_page", token=token)
 
-    # Instagram now uses an instagrapi session, not the old Meta OAuth flow.
-    if platform == PlatformCredential.Platform.INSTAGRAM:
+    # instagrapi uses a separate session-login flow; Meta Instagram stays OAuth.
+    if platform == PlatformCredential.Platform.INSTAGRAM_SESSION:
         return redirect("onboarding:connection_instagram", token=token)
 
     # Standard OAuth flow
@@ -354,7 +354,7 @@ def connection_instagram(request, token):
     link = _get_connection_link_or_none(token)
     if not link or not link.is_active:
         return render(request, "onboarding/connection_expired.html", status=404)
-    if PlatformCredential.Platform.INSTAGRAM not in _get_configured_platforms(link.workspace.organization_id):
+    if PlatformCredential.Platform.INSTAGRAM_SESSION not in _get_configured_platforms(link.workspace.organization_id):
         request.session["connection_link_error"] = "Instagram is not configured for this workspace."
         return redirect("onboarding:connection_page", token=token)
     return render(
@@ -375,7 +375,7 @@ def connection_instagram_submit(request, token):
     link = _get_connection_link_or_none(token)
     if not link or not link.is_active:
         return render(request, "onboarding/connection_expired.html", status=404)
-    if PlatformCredential.Platform.INSTAGRAM not in _get_configured_platforms(link.workspace.organization_id):
+    if PlatformCredential.Platform.INSTAGRAM_SESSION not in _get_configured_platforms(link.workspace.organization_id):
         request.session["connection_link_error"] = "Instagram is not configured for this workspace."
         return redirect("onboarding:connection_page", token=token)
     if not _check_rate_limit(token):
@@ -391,12 +391,12 @@ def connection_instagram_submit(request, token):
 
     try:
         org = link.workspace.organization
-        provider = _get_provider_for_platform(PlatformCredential.Platform.INSTAGRAM, org.id)
+        provider = _get_provider_for_platform(PlatformCredential.Platform.INSTAGRAM_SESSION, org.id)
         tokens = provider.create_session(username, password, verification_code=verification_code)
         profile = provider.get_profile(tokens.access_token)
         account = _create_or_update_account(
             workspace_id=str(link.workspace_id),
-            platform=PlatformCredential.Platform.INSTAGRAM,
+            platform=PlatformCredential.Platform.INSTAGRAM_SESSION,
             profile=profile,
             access_token=tokens.access_token,
             refresh_token=tokens.refresh_token,
