@@ -43,6 +43,16 @@ urlpatterns = [
         name="connection_oauth_start",
     ),
     path(
+        "connect/<str:token>/instagram/",
+        views.connection_instagram,
+        name="connection_instagram",
+    ),
+    path(
+        "connect/<str:token>/instagram/submit/",
+        views.connection_instagram_submit,
+        name="connection_instagram_submit",
+    ),
+    path(
         "connect/<str:token>/done/",
         views.connection_done,
         name="connection_done",

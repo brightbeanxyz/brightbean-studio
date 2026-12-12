@@ -312,69 +312,6 @@ def test_the_background_task_subscribes_an_existing_account(workspace):
 
 
 @pytest.mark.django_db
-def test_connection_link_flow_passes_the_page_as_the_webhook_target(client, workspace):
-    """The client-facing connection link is a second Facebook/Instagram entry point.
-
-    It has its own page loop, so an Instagram account connected by a client
-    must record the linked Page just as select_account does.
-    """
-    from django.urls import reverse
-    from django.utils import timezone
-
-    from apps.onboarding.models import ConnectionLink
-    from apps.onboarding.views import CONNECTION_LINK_OAUTH_SESSION_KEY, _sign_connection_link_state
-    from providers.types import AccountProfile, OAuthTokens
-
-    link = ConnectionLink.objects.create(
-        workspace=workspace,
-        expires_at=timezone.now() + timezone.timedelta(days=1),
-    )
-    nonce = "nonce-ig"
-    state = _sign_connection_link_state(workspace.id, "instagram", link.token, nonce)
-    session = client.session
-    session[CONNECTION_LINK_OAUTH_SESSION_KEY] = {
-        "nonce": nonce,
-        "workspace_id": str(workspace.id),
-        "platform": "instagram",
-        "token": link.token,
-        "code_verifier": "",
-    }
-    session.save()
-
-    provider = MagicMock()
-    provider.exchange_code.return_value = OAuthTokens(access_token="user-token", refresh_token="r", expires_in=3600)
-    provider.refresh_token.return_value = OAuthTokens(access_token="long-lived-user-token", expires_in=5184000)
-    provider.get_profile.return_value = AccountProfile(platform_id="ig-99", name="IG")
-    provider.get_user_pages.return_value = [
-        {
-            "id": "ig-99",
-            "name": "Northlight IG",
-            "handle": "northlight",
-            "picture": "",
-            "followers_count": 5,
-            "page_id": "page-77",
-            "access_token": "page-token",
-        }
-    ]
-
-    with (
-        patch("apps.onboarding.views._get_provider_for_platform", return_value=provider),
-        patch("apps.social_accounts.views.subscribe_account_webhooks_task"),
-    ):
-        response = client.get(
-            reverse("onboarding:oauth_callback", kwargs={"platform": "instagram"}),
-            {"code": "auth-code", "state": state},
-        )
-
-    assert response.status_code == 302
-    account = SocialAccount.objects.get(workspace=workspace, platform="instagram")
-    assert account.webhook_target_id == "page-77"
-    assert account.oauth_access_token == "page-token"
-    assert account.oauth_refresh_token == ""
-    assert account.token_expires_at is None
-    provider.get_user_pages.assert_called_once_with("long-lived-user-token")
-
-
 # ------------------------------------------- subscriptions shared across rows
 
 

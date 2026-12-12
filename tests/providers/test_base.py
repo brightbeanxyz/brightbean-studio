@@ -18,6 +18,7 @@ class TestProviderRegistry:
             "facebook",
             "instagram",
             "instagram_login",
+            "instagram_session",
             "linkedin_personal",
             "linkedin_company",
             "tiktok",
@@ -47,6 +48,14 @@ class TestProviderRegistry:
     def test_get_provider_default_credentials(self):
         provider = get_provider("bluesky")
         assert provider.credentials == {}
+
+    def test_instagram_meta_and_session_are_separate_providers(self):
+        meta = get_provider("instagram")
+        session = get_provider("instagram_session")
+        assert meta.auth_type == AuthType.OAUTH2
+        assert session.auth_type == AuthType.SESSION
+        assert type(meta).__name__ == "InstagramProvider"
+        assert type(session).__name__ == "InstagramSessionProvider"
 
 
 class TestSocialProviderInterface:

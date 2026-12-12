@@ -63,6 +63,14 @@ class OAuthError(ProviderError):
     """OAuth flow failure (invalid code, denied access, etc.)."""
 
 
+class InstagramLoginError(OAuthError):
+    """Instagram session login failed with a safe, user-actionable diagnosis."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        super().__init__(message, platform="instagram", retryable=False)
+
+
 class TokenExpiredError(ProviderError):
     """Access token has expired and refresh failed or is unavailable.
 

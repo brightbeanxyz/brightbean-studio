@@ -65,7 +65,7 @@ def enqueue_analytics_backfill(sender, instance: SocialAccount, created: bool, u
     # background_task before the apps registry is fully loaded.
     from .tasks import backfill_account_analytics
 
-    if instance.platform == "instagram":
+    if instance.platform in {"instagram", "instagram_session"}:
         transaction.on_commit(lambda: backfill_account_analytics(str(instance.id), remove_existing_tasks=True))
     else:
         backfill_account_analytics(str(instance.id), remove_existing_tasks=True)

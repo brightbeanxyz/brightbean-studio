@@ -10,8 +10,8 @@ from apps.common.managers import OrgScopedManager
 # non-empty value. Mirrors the keys each provider actually reads — TikTok uses
 # ``client_key`` (not ``client_id``); Meta and Pinterest accept ``app_id`` /
 # ``app_secret`` as aliases for ``client_id`` / ``client_secret``. Platforms
-# with no entry (bluesky, mastodon) use session / per-instance auth and need no
-# app-level credentials.
+# with no entry (instagram_session, bluesky, mastodon) use session / per-instance
+# auth and need no app-level credentials.
 REQUIRED_CREDENTIAL_KEYS = {
     "facebook": (("client_id", "app_id"), ("client_secret", "app_secret")),
     "instagram": (("client_id", "app_id"), ("client_secret", "app_secret")),
@@ -44,6 +44,7 @@ class PlatformCredential(models.Model):
         FACEBOOK = "facebook", "Facebook"
         INSTAGRAM = "instagram", "Instagram"
         INSTAGRAM_LOGIN = "instagram_login", "Instagram (Direct)"
+        INSTAGRAM_SESSION = "instagram_session", "Instagram (instagrapi)"
         LINKEDIN_PERSONAL = "linkedin_personal", "LinkedIn (Personal Profile)"
         LINKEDIN_COMPANY = "linkedin_company", "LinkedIn (Company Page)"
         TIKTOK = "tiktok", "TikTok"

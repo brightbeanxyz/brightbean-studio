@@ -27,7 +27,7 @@ BrightBean Studio is an open-source, self-hostable social media management platf
 
 It's for people managing many client accounts under one roof who'd rather own their social stack than pay $100–300/month to a SaaS vendor. Every feature is available to every user. No paid tier, no feature gate, no upsell.
 
-A free hosted version is available at [brightbean.xyz/studio](https://brightbean.xyz/studio/). You can also deploy it yourself with a one-click button on Heroku, Render, or Railway, run it on your own VPS via Docker, or run it locally. All platform integrations talk directly to the official first-party APIs using your own developer credentials, so there's no aggregator middleman, no vendor lock-in, and no third party sitting between you and your data.
+A free hosted version is available at [brightbean.xyz/studio](https://brightbean.xyz/studio/). You can also deploy it yourself with a one-click button on Heroku, Render, or Railway, run it on your own VPS via Docker, or run it locally. Platform integrations talk directly to platform APIs using your own credentials, with no aggregator middleman. The Instagram provider uses the third-party `instagrapi` library and Instagram's private mobile API (not Meta's official Graph API); see the Instagram note below before enabling it.
 
 ## Features
 
@@ -67,8 +67,10 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | Platform | Publish | Comments | DMs | Insights |
 |---|:---:|:---:|:---:|:---:|
 | <img src="https://cdn.simpleicons.org/facebook" width="16" height="16"> Facebook | ✓ | ✓ | ✓ | ✓ |
-| <img src="https://cdn.simpleicons.org/instagram" width="16" height="16"> Instagram | ✓ | ✓ | ✓ | ✓ |
-| <img src="https://cdn.simpleicons.org/instagram" width="16" height="16"> Instagram (Direct) | ✓ | ✓ | ✓ | ✓ |
+| <img src="https://cdn.simpleicons.org/instagram" width="16" height="16"> Instagram (session / instagrapi) | ✓ | ✓ | ✓ | Limited* |
+| <img src="https://cdn.simpleicons.org/instagram" width="16" height="16"> Instagram Login (Meta API) | ✓ | ✓ | ✓ | ✓ |
+
+**Instagram session note:** The default Instagram connector signs in with an Instagram username, password, and optional 2FA code through `instagrapi`. This uses Instagram's private mobile API, is not supported or guaranteed by Meta, and can trigger checkpoints, rate limits, or account restrictions. The login session is stored as an encrypted credential; reconnect from the Instagram account form if Instagram invalidates it. Inbox updates are polled (not delivered by Meta webhooks), and account-level analytics are current totals rather than date-range insights. Use **Instagram Login (Meta API)** when you need the official Meta API flow instead.
 | <img src="https://api.iconify.design/logos/linkedin-icon.svg" width="16" height="16"> LinkedIn (Personal) | ✓ | ✓ | — | ✓ |
 | <img src="https://api.iconify.design/logos/linkedin-icon.svg" width="16" height="16"> LinkedIn (Company) | ✓ | ✓ | — | ✓ |
 | <img src="https://cdn.simpleicons.org/tiktok" width="16" height="16"> TikTok | ✓ | — | — | ✓ |

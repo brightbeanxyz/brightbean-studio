@@ -45,6 +45,8 @@ PLATFORM_METRICS: dict[str, list[str]] = {
     # deltas (same pattern as TikTok) rather than a per-day ``follows`` metric.
     "instagram": ["reach", "views", "likes", "comments", "saves", "shares", "followers", "engagement"],
     "instagram_login": ["reach", "views", "likes", "comments", "saves", "shares", "followers", "engagement"],
+    # instagrapi exposes current view/like/comment totals, not Meta reach/saves/shares.
+    "instagram_session": ["views", "likes", "comments", "followers", "engagement"],
     # FB post insights: media views, unique media views, reactions, comments, shares, clicks.
     "facebook": ["views", "reach", "reactions", "comments", "shares", "clicks", "follows", "engagement"],
     # LinkedIn share statistics: impressions, reactions, comments, reposts, clicks, engagement.
@@ -74,6 +76,7 @@ PLATFORM_METRICS: dict[str, list[str]] = {
 PLATFORM_PRIMARY: dict[str, str] = {
     "instagram": "reach",
     "instagram_login": "reach",
+    "instagram_session": "views",
     "facebook": "reach",
     "linkedin_company": "impressions",
     "linkedin_personal": "likes",
@@ -90,6 +93,7 @@ PLATFORM_PRIMARY: dict[str, str] = {
 PLATFORM_COLOR: dict[str, str] = {
     "instagram": "#E4405F",
     "instagram_login": "#E4405F",
+    "instagram_session": "#E4405F",
     "facebook": "#1877F2",
     "linkedin_personal": "#0A66C2",
     "linkedin_company": "#0A66C2",

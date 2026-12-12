@@ -1,4 +1,4 @@
-"""Inspect the Facebook Login Instagram messaging setup without sending DMs."""
+"""Inspect Instagram messaging setup without sending DMs."""
 
 import json
 
@@ -12,7 +12,7 @@ from providers.meta_messaging import enabled
 
 
 class Command(BaseCommand):
-    help = "Check Instagram DM grants, Page subscription, and conversation readability. Does not send messages."
+    help = "Check Instagram session or Meta DM setup and inbox reachability. Does not send messages."
 
     def add_arguments(self, parser):
         parser.add_argument("--account-id", required=True)
@@ -24,15 +24,35 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             account = SocialAccount.objects.select_related("workspace").get(
-                pk=options["account_id"], platform="instagram"
+                pk=options["account_id"], platform__in=("instagram", "instagram_session")
             )
         except (SocialAccount.DoesNotExist, ValueError, ValidationError) as exc:
-            raise CommandError("No Facebook Login Instagram account matched.") from exc
-        provider = get_provider("instagram", _resolve_publish_credentials(account))
+            raise CommandError("No Instagram or Instagram (instagrapi) account matched.") from exc
+        provider = get_provider(account.platform, _resolve_publish_credentials(account))
         checks = []
 
         def check(name, ok, detail):
             checks.append({"name": name, "ok": ok, "detail": detail})
+
+        # Session auth uses a persisted mobile session and polls the inbox;
+        # it has no Meta OAuth scopes, linked Page, or webhook API.
+        from providers.types import AuthType
+
+        if provider.auth_type == AuthType.SESSION:
+            from apps.social_accounts.webhooks import clear_subscription_state
+
+            check("Authentication", True, "Instagram session is configured.")
+            check("Inbox delivery", True, "Messages and comments are fetched by polling; Meta webhooks are not used.")
+            if options["refresh_scopes"]:
+                SocialAccount.objects.filter(pk=account.pk).update(missing_scopes=[])
+            clear_subscription_state(account)
+            report = {"account_id": str(account.id), "instagram_id": account.account_platform_id, "checks": checks}
+            if options["json"]:
+                self.stdout.write(json.dumps(report))
+            else:
+                for item in checks:
+                    self.stdout.write(f"{item['name']}: ok. {item['detail']}")
+            return
 
         check("linked Page", bool(account.webhook_target_id), "Reconnect Instagram if the linked Page ID is missing.")
         check(

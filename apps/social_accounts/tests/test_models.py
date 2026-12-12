@@ -1,7 +1,7 @@
 """Tests for social_accounts models."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import IntegrityError
@@ -144,10 +144,17 @@ class TestDisconnectRevocation:
             }
         )
         provider._request = MagicMock()
-        provider.revoke_token("token")
+        if platform == "instagram_session":
+            client = MagicMock()
+            client.logout.return_value = True
+            with patch.object(provider, "_get_client", return_value=client):
+                provider.revoke_token("token")
+            calls_out = client.logout.called
+        else:
+            provider.revoke_token("token")
+            calls_out = provider._request.called and platform != "bluesky"
 
         account = SocialAccount(platform=platform)
-        calls_out = provider._request.called and platform != "bluesky"
         assert account.revokes_platform_grant_on_disconnect is calls_out, platform
         if calls_out:
             assert not account.keeps_platform_grant_on_disconnect, platform
@@ -224,6 +231,13 @@ class TestAnalyticsPlatformConfigEnabledPlatforms:
         AnalyticsPlatformConfig.objects.filter(platform=PlatformCredential.Platform.DEVTO).delete()
 
         assert PlatformCredential.Platform.DEVTO in AnalyticsPlatformConfig.enabled_platforms()
+
+    def test_instagram_session_has_admin_control_rows(self):
+        from apps.social_accounts.models import AnalyticsPlatformConfig, PlatformVisibility
+
+        assert PlatformVisibility.objects.filter(platform="instagram_session", is_visible=True).exists()
+        assert AnalyticsPlatformConfig.objects.filter(platform="instagram_session", is_enabled=True).exists()
+        assert "instagram_session" in AnalyticsPlatformConfig.enabled_platforms()
 
     def test_disabled_row_is_honored(self):
         from apps.social_accounts.models import AnalyticsPlatformConfig

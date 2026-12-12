@@ -97,6 +97,8 @@ def supports_webhooks(provider) -> bool:
     """
     from providers.base import SocialProvider
 
+    if getattr(provider, "webhooks_supported", True) is False:
+        return False
     return type(provider).subscribe_webhooks is not SocialProvider.subscribe_webhooks
 
 
