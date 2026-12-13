@@ -1,0 +1,43 @@
+# Host overlay for this VPS: nginx owns 80/443; host Postgres owns 5432.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.host.yml up -d --build
+services:
+  migrate:
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.production
+
+  app:
+    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 2 --timeout 120
+    ports: !override
+      - "127.0.0.1:8090:8000"
+    volumes:
+      - ./apps:/app/apps
+      - ./templates:/app/templates
+      - ./providers:/app/providers
+      - media_data:/app/media
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.production
+    mem_limit: 768m
+    cpus: "0.75"
+    restart: unless-stopped
+
+  worker:
+    volumes:
+      - ./apps:/app/apps
+      - ./templates:/app/templates
+      - ./providers:/app/providers
+      - media_data:/app/media
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.production
+    mem_limit: 512m
+    cpus: "0.5"
+    restart: unless-stopped
+
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_DB: brightbean
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${BRIGHTBEAN_PG_PASSWORD}
+    mem_limit: 384m
+    cpus: "0.35"
+    restart: unless-stopped

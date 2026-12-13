@@ -137,6 +137,11 @@ celerybeat.pid
 # Environments
 .env
 .envrc
+.admin_login
+.admin_password
+.api_key_fingerprint
+.facebook_webhook_verify_token
+.pgpass
 .venv
 env/
 venv/
