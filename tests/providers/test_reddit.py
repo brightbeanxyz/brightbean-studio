@@ -1027,14 +1027,17 @@ def test_a_moderated_subreddit_yields_every_comment_but_our_own(monkeypatch):
                 _comment("t1_mine", "acme_store", NOW + 30),
                 _comment("t1_bot", "AutoModerator", NOW + 20),
                 _comment("t1_gone", "[deleted]", NOW + 10),
-                _comment("t1_old", "bob", NOW - 60),
+                # Written before the newest comment we hold, seen only now (it
+                # was held for moderation): still wanted.
+                _comment("t1_late", "bob", NOW - 3600),
+                _comment("t1_ancient", "carol", NOW - 3 * 86400),
             )
         }
     )
 
     messages = make(monkeypatch, fake).get_messages(TOKEN, since=datetime.fromtimestamp(NOW, tz=UTC))
 
-    assert [m.platform_message_id for m in messages] == ["t1_new"]
+    assert [m.platform_message_id for m in messages] == ["t1_new", "t1_late"]
     message = messages[0]
     assert (message.sender_id, message.sender_name, message.text, message.message_type) == (
         "t2_alice",
@@ -1063,8 +1066,9 @@ def test_first_poll_and_naive_since_are_both_fine(monkeypatch):
     provider = make(monkeypatch, fake)
 
     assert len(provider.get_messages(TOKEN)) == 1
-    naive = (datetime.fromtimestamp(NOW, tz=UTC) + timedelta(seconds=1)).replace(tzinfo=None)
+    naive = (datetime.fromtimestamp(NOW, tz=UTC) + timedelta(days=2, seconds=1)).replace(tzinfo=None)
     assert provider.get_messages(TOKEN, since=naive) == []
+    assert len(provider.get_messages(TOKEN, since=naive - timedelta(seconds=2))) == 1
 
 
 def test_elsewhere_only_replies_to_us_in_this_subreddit_are_read(monkeypatch):

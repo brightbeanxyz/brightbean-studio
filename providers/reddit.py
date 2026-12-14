@@ -45,7 +45,7 @@ import mimetypes
 import os
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import httpx
@@ -105,6 +105,13 @@ _LISTING_LAG = 20
 # How often, and how far apart, a request Reddit's edge blocked is tried again.
 _BLOCKED_ATTEMPTS = 5
 _BLOCKED_RETRY_DELAY = 1.5
+
+# How far behind the newest comment already imported a poll still reads. A
+# comment does not always show up in the order it was written: listings lag,
+# and one held for moderation appears on approval carrying its original time.
+# Cutting off at exactly the newest known comment would skip those for good;
+# the inbox ignores what it already has, so reading the overlap again is free.
+_INBOX_OVERLAP = timedelta(days=2)
 
 # One page of a listing is the most Reddit returns per request.
 _LISTING_LIMIT = 100
@@ -504,7 +511,7 @@ class RedditProvider(SocialProvider):
             if not comment.get("name") or author.lower() == me or author.lower() in _IGNORED_AUTHORS:
                 continue
             timestamp = datetime.fromtimestamp(_as_float(comment.get("created_utc"), 0.0), tz=UTC)
-            if since is not None and timestamp < _aware(since):
+            if since is not None and timestamp < _aware(since) - _INBOX_OVERLAP:
                 continue
             messages.append(self._inbox_message(comment, author, timestamp, subreddit))
         return messages
