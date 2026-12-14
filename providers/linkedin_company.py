@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 
-from .linkedin import API_BASE, LINKEDIN_HEADERS, LinkedInProvider
+from .exceptions import APIError
+from .linkedin import API_BASE, LINKEDIN_HEADERS, LinkedInProvider, _encode_urn
+from .types import CommentResult, ReplyResult
 
 logger = logging.getLogger(__name__)
 
@@ -62,3 +64,62 @@ class LinkedInCompanyProvider(LinkedInProvider):
                 }
             )
         return pages
+
+    # A Company Page comments as the page. The base class comments as the
+    # signed-in member, which LinkedIn refuses on an organization's post
+    # (403 partnerApiSocialActions.CREATE). The page is the post's own author,
+    # which w_organization_social lets the app act as.
+    def _page_actor(self, access_token: str, post_urn: str) -> str:
+        resp = self._request(
+            "GET",
+            f"{API_BASE}/rest/posts/{_encode_urn(post_urn)}",
+            access_token=access_token,
+            headers=LINKEDIN_HEADERS,
+        )
+        author = resp.json().get("author", "")
+        if not author.startswith("urn:li:organization:"):
+            raise APIError(
+                f"LinkedIn post {post_urn} is not a Company Page post",
+                platform=self.platform_name,
+            )
+        return author
+
+    # The unversioned v2 comments endpoint: the versioned /rest/ one also needs
+    # the Community Management API product (403 partnerApiSocialActions.CREATE),
+    # while this one accepts w_organization_social alone.
+    def _comment(self, access_token: str, post_urn: str, body: dict) -> tuple[str, dict]:
+        resp = self._request(
+            "POST",
+            f"{API_BASE}/v2/socialActions/{_encode_urn(post_urn)}/comments",
+            access_token=access_token,
+            headers={"X-Restli-Protocol-Version": "2.0.0"},
+            json={"actor": self._page_actor(access_token, post_urn), "object": post_urn, **body},
+        )
+        data = resp.json()
+        return resp.headers.get("x-restli-id", data.get("id", "")), data
+
+    def publish_comment(self, access_token: str, post_id: str, text: str) -> CommentResult:
+        urn, data = self._comment(access_token, post_id, {"message": {"text": text}})
+        return CommentResult(platform_comment_id=urn, extra=data)
+
+    def reply_to_message(
+        self,
+        access_token: str,
+        message_id: str,
+        text: str,
+        extra: dict | None = None,
+        *,
+        human_agent: bool = False,
+    ) -> ReplyResult:
+        post_urn = (extra or {}).get("post_urn", "")
+        if not post_urn:
+            raise APIError(
+                "post_urn required in extra for LinkedIn reply",
+                platform=self.platform_name,
+            )
+        urn, data = self._comment(
+            access_token,
+            post_urn,
+            {"message": {"text": text}, "parentComment": message_id},
+        )
+        return ReplyResult(platform_message_id=urn, extra=data)
