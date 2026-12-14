@@ -15,6 +15,7 @@ import logging
 import secrets
 from urllib.parse import urlencode
 
+from csp.decorators import csp_update
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
@@ -42,6 +43,13 @@ REDDIT_SELECT_SESSION_KEY = "reddit_connect_select"
 
 _NOT_CONFIGURED = "Reddit is not configured. Please contact your administrator."
 
+# The connect form posts to us and we answer with a redirect to the Connect
+# Link (connect.composio.dev, which redirects on to dashboard.composio.dev).
+# Browsers hold every redirect that follows a form to the page's form-action
+# policy, so without this the button does nothing at all, and only where the
+# policy is enforced: development and tests merely report violations.
+_COMPOSIO_FORM_ACTION = "https://composio.dev https://*.composio.dev"
+
 
 def _is_configured(request) -> bool:
     from .views import _get_configured_platforms
@@ -49,6 +57,7 @@ def _is_configured(request) -> bool:
     return REDDIT in _get_configured_platforms(request.org.id)
 
 
+@csp_update(FORM_ACTION=_COMPOSIO_FORM_ACTION)
 @login_required
 @require_permission("manage_social_accounts")
 @ratelimit(key="user", rate="20/m", method="POST", block=True)

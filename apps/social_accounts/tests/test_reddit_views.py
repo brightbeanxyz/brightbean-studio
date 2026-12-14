@@ -136,6 +136,26 @@ class TestConnectReddit:
         assert b"Composio" in response.content
         start.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "link",
+        ["https://connect.composio.dev/link/lk_1", "https://dashboard.composio.dev/link/lk_1"],
+    )
+    def test_the_page_lets_its_form_follow_the_redirect_to_composio(self, authenticated_client, workspace, link):
+        # A browser cancels the redirect after the form, without a word, unless
+        # the page's form-action policy names where it leads.
+        response = authenticated_client.get(_connect_url(workspace))
+
+        policy = (
+            response.headers.get("Content-Security-Policy") or response.headers["Content-Security-Policy-Report-Only"]
+        )
+        directive = next(part.split() for part in policy.split(";") if part.strip().startswith("form-action"))
+        sources = directive[1:]
+        assert "'self'" in sources
+        host = urlparse(link).hostname
+        assert any(
+            source.startswith("https://*.") and host.endswith(source.removeprefix("https://*")) for source in sources
+        )
+
     def test_post_sends_the_person_to_the_connect_link(self, authenticated_client, workspace, user):
         with patch.object(
             RedditProvider, "start_connection", return_value=("https://connect.composio.dev/link/lk_1", "ca_abc123")
