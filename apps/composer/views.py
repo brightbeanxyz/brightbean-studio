@@ -358,6 +358,19 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                     extra["video_cover_timestamp_ms"] = cover_ms_val
             pp.platform_extra = extra
 
+        elif account.platform == "reddit" and f"reddit_panel_{acc_id}" in request.POST:
+            # Gated on the panel marker like Facebook's, so a save from outside
+            # the composer cannot wipe options it never rendered. ``link_url`` is
+            # the key the publish engine lifts onto PublishContent.link_url.
+            pp.platform_extra = {
+                "link_url": request.POST.get(f"reddit_link_url_{acc_id}", "").strip()[:2048] or None,
+                "reddit_flair_text": request.POST.get(f"reddit_flair_text_{acc_id}", "").strip()[:64] or None,
+                "reddit_flair_id": request.POST.get(f"reddit_flair_id_{acc_id}", "").strip()[:64] or None,
+                "reddit_sticky": request.POST.get(f"reddit_sticky_{acc_id}") == "true",
+                "reddit_spoiler": request.POST.get(f"reddit_spoiler_{acc_id}") == "true",
+                "reddit_nsfw": request.POST.get(f"reddit_nsfw_{acc_id}") == "true",
+            }
+
         pp.save()
 
 

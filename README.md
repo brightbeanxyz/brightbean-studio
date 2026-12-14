@@ -23,7 +23,7 @@
 
 ## About BrightBean Studio
 
-BrightBean Studio is an open-source, self-hostable social media management platform built for creators, agencies and SMBs. It does what Sendible, SocialPilot, or ContentStudio do, but free and without per-seat, per-channel, or per-workspace limits. Plan, compose, schedule, approve, publish, and monitor content across Facebook, Instagram, LinkedIn, TikTok, YouTube, Pinterest, Threads, Bluesky, Google Business Profile, Mastodon, and DEV.to from a single multi-workspace dashboard.
+BrightBean Studio is an open-source, self-hostable social media management platform built for creators, agencies and SMBs. It does what Sendible, SocialPilot, or ContentStudio do, but free and without per-seat, per-channel, or per-workspace limits. Plan, compose, schedule, approve, publish, and monitor content across Facebook, Instagram, LinkedIn, TikTok, YouTube, Pinterest, Threads, Bluesky, Google Business Profile, Mastodon, DEV.to, and Reddit from a single multi-workspace dashboard.
 
 It's for people managing many client accounts under one roof who'd rather own their social stack than pay $100–300/month to a SaaS vendor. Every feature is available to every user. No paid tier, no feature gate, no upsell.
 
@@ -79,6 +79,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | <img src="https://api.iconify.design/logos/google-icon.svg" width="16" height="16"> Google Business Profile | ✓ | — | — | ✓ |
 | <img src="https://cdn.simpleicons.org/mastodon" width="16" height="16"> Mastodon | ✓ | ✓ | — | — |
 | <img src="https://cdn.simpleicons.org/devdotto/000000" width="16" height="16"> DEV.to | ✓ | — | — | — |
+| <img src="https://cdn.simpleicons.org/reddit" width="16" height="16"> Reddit (via Composio) | ✓ | ✓ | — | — |
 
 ---
 
@@ -740,6 +741,40 @@ No developer app registration needed. Users connect by entering a personal **API
 3. Copy the generated key and paste it when connecting your account in Brightbean Studio
 
 Posts publish as DEV.to articles (title + Markdown body). The key can be revoked at any time from the same settings page.
+
+### Reddit
+
+Reddit has stopped accepting new requests for Data API access, so a self-hosted install cannot register a Reddit app of its own. Brightbean Studio reaches Reddit through [Composio](https://composio.dev/) instead: Composio runs an approved Reddit OAuth app, a person authorizes their Reddit account with it once, and Brightbean then calls Reddit's API through Composio. Composio stores the Reddit tokens; Brightbean stores only the id of the connection. Posts and replies appear under the Reddit username that was authorized.
+
+1. Create a Composio account and open the **developer** dashboard (not the "For You" consumer view): [dashboard.composio.dev](https://dashboard.composio.dev/)
+2. Under **Settings → Project Settings → API Keys**, create a project API key (it starts with `ak_`). A scoped key needs: Tools *Read*, Toolkits *Read*, Auth configs *Read/Write*, Connected accounts *Read/Write*, Tool execution (Legacy) *Write* and Proxy execute (Legacy) *Write*
+3. Add it to `.env`:
+   ```
+   PLATFORM_REDDIT_COMPOSIO_API_KEY=ak_your-project-key
+   ```
+4. In Brightbean, choose **Connect a Platform → Reddit**, approve access on Reddit as the account to post as, then pick the subreddits to connect. Each subreddit becomes its own account
+
+On the first connect Brightbean creates an auth config named `brightbean-reddit` in the Composio project, on Composio's managed Reddit app, asking for the permissions listed below. To use an auth config of your own instead (for example one with your own Reddit OAuth app, if you have one), set `PLATFORM_REDDIT_COMPOSIO_AUTH_CONFIG_ID=ac_...`. The key can also be entered per organization in the Django admin as `{"composio_api_key": "ak_..."}`.
+
+| Reddit permission | Used for |
+|---|---|
+| `identity`, `mysubreddits` | Showing who is connected and the subreddits they moderate |
+| `submit`, `edit`, `flair` | Posts, first comments and replies; post flair |
+| `read`, `privatemessages` | Reading comments into the inbox (replies to your posts arrive through the Reddit inbox) |
+| `modposts` | NSFW, spoiler and pin, which Reddit treats as moderation |
+
+What is supported:
+
+- **Posts:** text (Markdown), link, single image and image gallery (JPEG, PNG, GIF, up to 20), with flair, NSFW, spoiler and pin. Video posts are not supported. A link post has no body, so the caption is not sent with it. A single image can carry a body of up to about 5,000 characters; a gallery or a text post can carry the full 40,000
+- **Inbox:** in a subreddit the account moderates, every new comment; in any other subreddit, replies to the account's own posts and comments. Reply from the inbox. Reddit direct messages and modmail are not read
+- **Analytics:** not available
+
+Things to know:
+
+- Every Reddit request counts against the Composio plan's monthly tool calls. Publishing a post costs 1–4. The inbox poll costs 1–2 per connected subreddit and runs every 15 minutes by default (`INBOX_REDDIT_MIN_POLL_SECONDS`), which is roughly 3,000–6,000 calls a month per subreddit
+- Pin, NSFW and spoiler need the account to be allowed to do them in that subreddit. If Reddit refuses one, the post still goes out and the refusal is logged
+- Subreddits have their own rules on self-promotion and automated posting, and their moderators can remove posts and ban accounts. Reddit also throttles how often a new or low-karma account may post and comment; Brightbean waits and retries when it does
+- Disconnecting the last subreddit that uses a Reddit login deletes the connection at Composio. To withdraw access on Reddit's side as well, remove Composio under Reddit **Settings → Apps**
 
 ## Inbox: Backfill Historical Messages
 

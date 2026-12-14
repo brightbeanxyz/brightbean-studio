@@ -241,6 +241,8 @@ def connect_platform(request, workspace_id):
         return redirect("social_accounts:connect_mastodon", workspace_id=workspace_id)
     if platform == PlatformCredential.Platform.DEVTO:
         return redirect("social_accounts:connect_devto", workspace_id=workspace_id)
+    if platform == PlatformCredential.Platform.REDDIT:
+        return redirect("social_accounts:connect_reddit", workspace_id=workspace_id)
 
     # Standard OAuth flow
     provider = _get_provider_for_platform(platform, request.org.id)
@@ -765,6 +767,8 @@ def reconnect(request, workspace_id, account_id):
         return redirect("social_accounts:connect_mastodon", workspace_id=workspace_id)
     if platform == PlatformCredential.Platform.DEVTO:
         return redirect("social_accounts:connect_devto", workspace_id=workspace_id)
+    if platform == PlatformCredential.Platform.REDDIT:
+        return redirect("social_accounts:connect_reddit", workspace_id=workspace_id)
 
     # Standard OAuth reconnect
     provider = _get_provider_for_platform(platform, request.org.id)
@@ -876,7 +880,14 @@ def disconnect(request, workspace_id, account_id):
         from providers import get_provider
 
         provider = get_provider(account.platform, _resolve_publish_credentials(account))
-        if account.revocation_token:
+        revocable = bool(account.revocation_token)
+        if account.platform == PlatformCredential.Platform.REDDIT:
+            from .reddit_views import connection_is_shared
+
+            # One Reddit login serves several subreddits; keep it while any
+            # other account still posts through it.
+            revocable = revocable and not connection_is_shared(account)
+        if revocable:
             provider.revoke_token(account.revocation_token)
     except Exception:
         logger.warning(
