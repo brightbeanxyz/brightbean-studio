@@ -111,6 +111,23 @@ class InstagramStorySettingsTests(AccountScopeTestsBase):
         self.assertContains(response, "'instagram_panel_' + accId")
         self.assertContains(response, "@click=\"setInstagramPostType(accId, 'story')\"")
 
+    def test_the_story_selector_is_gated_on_the_attachment_type(self):
+        """A lone GIF is one attachment but no Story, as the save enforces, so
+        the thumbs carry their type and the selector only counts images and
+        videos."""
+        self.post.media_attachments.all().delete()
+        self._attach(MediaAsset.MediaType.GIF, "loop.gif", post=self.post)
+        url = reverse("composer:compose_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+
+        html = self.client.get(url).content.decode()
+
+        self.assertIn('class="media-thumb" draggable="true" data-media-type="gif"', html)
+        self.assertIn(
+            "this.hasSingleMediaAttached = thumbs.length === 1 && "
+            "(!storyType || storyType === 'image' || storyType === 'video');",
+            html,
+        )
+
     def _preview(self, post_type):
         url = reverse("composer:preview", kwargs={"workspace_id": self.workspace.id})
         account_id = str(self.instagram.id)

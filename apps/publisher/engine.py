@@ -122,6 +122,9 @@ def _resolve_publish_credentials(account):
 
 MAX_RETRIES = 3
 
+# platform_extra key recording the PostType a successful publish went out as.
+PUBLISHED_POST_TYPE_KEY = "published_post_type"
+
 # States that legitimately explain a lost race in ``_fail_permanently``: the row
 # was settled by someone else, or put back for another attempt. Anything outside
 # this set means the caller was not mid-attempt, which is a bug worth a warning.
@@ -573,13 +576,19 @@ class PublishEngine:
 
     @staticmethod
     def _published_as_story(platform_post) -> bool:
-        """Whether this row went out as a Story, by the rule publishing used.
+        """Whether this row went out as a Story.
 
-        The hint alone is not enough: it can outlive the single attachment it
-        was chosen for (see ``_hint_matches_media``), and publishing then drops
-        it and posts a carousel or feed post, which does take a comment.
+        Read from the format recorded when the publish succeeded. A row without
+        that record (published before it was kept) falls back to the rule
+        publishing uses: the hint alone is not enough, as it can outlive the
+        single attachment it was chosen for (see ``_hint_matches_media``), and
+        publishing then drops it and posts a carousel or feed post, which does
+        take a comment.
         """
-        if (platform_post.platform_extra or {}).get("post_type") != PostType.STORY.value:
+        extra = platform_post.platform_extra or {}
+        if PUBLISHED_POST_TYPE_KEY in extra:
+            return extra[PUBLISHED_POST_TYPE_KEY] == PostType.STORY.value
+        if extra.get("post_type") != PostType.STORY.value:
             return False
         media_types = list(
             platform_post.post.media_attachments.exclude(media_asset__file="")
@@ -624,6 +633,15 @@ class PublishEngine:
                     platform_post.platform_extra = {
                         **(platform_post.platform_extra or {}),
                         **response_extra,
+                    }
+                if result.get("post_type"):
+                    # The format that went out, as resolved from the media the
+                    # provider was handed. Deriving it again later can see an
+                    # attachment added since (through an editable sibling) and
+                    # mistake a published Story for a carousel.
+                    platform_post.platform_extra = {
+                        **(platform_post.platform_extra or {}),
+                        PUBLISHED_POST_TYPE_KEY: result["post_type"],
                     }
                 # Captured before the reset below, or every success would log
                 # as attempt 1 and the retry history would vanish.
@@ -929,6 +947,7 @@ class PublishEngine:
                 # True when platform_post_id is a handle for work still in
                 # progress rather than a published post's id.
                 "async_publish": provider.publish_is_async,
+                "post_type": post_type.value,
             }
         finally:
             # Per-child temp files (thumbnail, cover) are ours either way. The

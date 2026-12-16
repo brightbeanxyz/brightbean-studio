@@ -97,3 +97,41 @@ class StoryFirstCommentTest(TestCase):
             PublishEngine()._maybe_schedule_first_comment(self.platform_post)
 
         task.assert_called_once()
+
+    def test_a_published_story_gets_no_comment_after_a_second_attachment(self):
+        """The media can change through an editable sibling while this row
+        publishes. The recorded format, not a re-read of the attachments,
+        decides: a Story that went out is still a Story."""
+        self.platform_post.platform_extra = {"post_type": "story", "published_post_type": "story"}
+        self.platform_post.save(update_fields=["platform_extra"])
+        self._attach("second.jpg", position=1)
+
+        with patch("apps.publisher.engine._post_first_comment_task") as task:
+            PublishEngine()._maybe_schedule_first_comment(self.platform_post)
+
+        task.assert_not_called()
+
+    def test_a_recorded_feed_post_gets_its_comment_despite_a_story_hint(self):
+        self.platform_post.platform_extra = {"post_type": "story", "published_post_type": "carousel"}
+        self.platform_post.save(update_fields=["platform_extra"])
+
+        with patch("apps.publisher.engine._post_first_comment_task") as task:
+            PublishEngine()._maybe_schedule_first_comment(self.platform_post)
+
+        task.assert_called_once()
+
+    def test_a_successful_publish_records_the_dispatched_post_type(self):
+        self.platform_post.status = PlatformPost.Status.PUBLISHING
+        self.platform_post.platform_extra = {"post_type": "story"}
+        self.platform_post.save(update_fields=["status", "platform_extra"])
+        result = {"success": True, "platform_post_id": "media-2", "response": {"id": "media-2"}, "post_type": "story"}
+
+        with patch.object(PublishEngine, "_dispatch_to_provider", return_value=result):
+            PublishEngine()._publish_platform_post(self.platform_post)
+
+        self.platform_post.refresh_from_db()
+        self.assertEqual(self.platform_post.status, PlatformPost.Status.PUBLISHED)
+        self.assertEqual(
+            self.platform_post.platform_extra,
+            {"post_type": "story", "id": "media-2", "published_post_type": "story"},
+        )

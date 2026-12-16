@@ -672,10 +672,16 @@
                             </div>
                             {% comment %}
                             The chips post as one comma-separated field, the shape the text
-                            field had, so the server parses and validates it unchanged.
+                            field had, so the server parses and validates it unchanged. Text
+                            still in the input (a name refused as malformed or over the limit)
+                            posts separately: a save refuses it rather than quietly going ahead
+                            without that collaborator, and the autosave never stores it.
                             {% endcomment %}
                             <input type="hidden" x-ref="value" :name="'instagram_collaborators_' + accId"
                                    :value="names.join(', ')"
+                                   :disabled="!isInstagramAccount(accId)">
+                            <input type="hidden" x-ref="pending" :name="'instagram_collaborators_pending_' + accId"
+                                   :value="draft.trim()"
                                    :disabled="!isInstagramAccount(accId)">
                             <div class="flex flex-wrap items-center gap-1.5 w-full min-h-[38px] px-2 py-1.5 rounded-lg border bg-white cursor-text transition-all focus-within:ring-2"
                                  :class="error ? 'border-red-300 focus-within:border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-orange-500 focus-within:ring-orange-100'"
@@ -2390,6 +2396,7 @@ function instagramCollaboratorsField(initial) {
         // binding, so the hidden field is written directly as well.
         syncValue() {
             this.$refs.value.value = this.names.join(', ');
+            this.$refs.pending.value = this.draft.trim();
         },
     };
 }
@@ -2694,7 +2701,12 @@ function composerApp() {
                 this.hasMediaAttached = thumbs.length > 0;
                 this.hasVideoAttached = videoCount > 0;
                 this.hasSingleVideoAttached = thumbs.length === 1 && videoCount === 1;
-                this.hasSingleMediaAttached = thumbs.length === 1;
+                // A Story takes one image or video, as the save and preview
+                // enforce; a lone GIF or document is not offered the choice.
+                // Upload placeholders have no type yet and are given the
+                // benefit of the doubt until the server-rendered thumb lands.
+                const storyType = thumbs.length === 1 ? thumbs[0].dataset.mediaType : undefined;
+                this.hasSingleMediaAttached = thumbs.length === 1 && (!storyType || storyType === 'image' || storyType === 'video');
                 // The Story choice is only submitted while exactly one item is
                 // attached, so a preview drawn before this flipped (the first
                 // one on page load, or one racing an upload) showed the wrong
