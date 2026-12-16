@@ -423,13 +423,12 @@ def platform_post_media_types(platform_post, *, base_media_types=None) -> set[st
     A platform with its own media (``platform_specific_media``) is judged on
     that, not on the post's attachments. ``base_media_types`` is the post's
     answer when the caller already has it (``media_types_by_post``), so rows
-    without an override cost no extra query.
+    without an override cost no extra query. An override whose assets are all
+    gone counts as none, as it does in the publisher.
     """
-    from apps.composer.models import resolve_media_assets
-
-    override_ids = platform_post.media_override_ids
-    if override_ids:
-        return usable_media_types(resolve_media_assets(override_ids, platform_post.post.workspace))
+    override_assets = platform_post.media_override_assets()
+    if override_assets:
+        return usable_media_types(override_assets)
     if base_media_types is not None:
         return base_media_types
     return post_media_types(platform_post.post)
@@ -511,8 +510,8 @@ def media_change_blocker(post, *, media_types_after) -> str:
     children = post.platform_posts.filter(status=PlatformPost.Status.SCHEDULED).select_related("social_account")
     for child in children:
         # A platform with its own media never publishes the post's attachments,
-        # so changing them can't strand it.
-        if child.has_media_override:
+        # so changing them can't strand it (unless every asset of its own is gone).
+        if child.media_override_assets():
             continue
         if media_blocker(child.social_account, media_types=media_types_after):
             platform = child.social_account.get_platform_display()

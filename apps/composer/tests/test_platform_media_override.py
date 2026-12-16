@@ -348,3 +348,63 @@ class VersionSnapshotTests(PlatformMediaTestBase):
         assert by_account[str(self.instagram.id)]["media_override"] == [str(self.portrait.id)]
         assert by_account[str(self.facebook.id)]["media_override"] == []
         json.dumps(snapshot)  # stays JSON-serialisable
+
+
+class DeletedOverrideAssetTests(PlatformMediaTestBase):
+    """An override whose assets are all gone means the platform uses the post's media.
+
+    That is what the composer shows on reopen (the panel reads "Uses the post's
+    media"), so every gate and the publisher must agree with it rather than
+    publish the row with no media at all.
+    """
+
+    def setUp(self):
+        super().setUp()
+        gone = self._asset("gone.jpg")
+        self.gone_id = str(gone.id)
+        gone.delete()
+
+    def test_effective_media_falls_back_to_post_media(self):
+        self.fb_pp.platform_specific_media = [self.gone_id]
+        self.fb_pp.save()
+        assert self.fb_pp.effective_media_assets() == [self.square]
+        assert platform_post_media_types(self.fb_pp) == {"image"}
+
+    def test_partly_gone_override_keeps_what_is_left(self):
+        self.fb_pp.platform_specific_media = [self.gone_id, str(self.portrait.id)]
+        self.fb_pp.save()
+        assert self.fb_pp.effective_media_assets() == [self.portrait]
+
+    def test_removing_post_media_still_strands_a_row_whose_override_is_gone(self):
+        tiktok_pp = PlatformPost.objects.create(
+            post=self.post,
+            social_account=self.tiktok,
+            status=PlatformPost.Status.SCHEDULED,
+            platform_specific_media=[self.gone_id],
+        )
+        assert tiktok_pp.effective_media_assets() == [self.square]
+        assert "TikTok" in media_change_blocker(self.post, media_types_after=set())
+
+
+class OverrideAssetDeletionTests(PlatformMediaTestBase):
+    """The library refuses to delete an asset a scheduled row publishes as its own media."""
+
+    def test_asset_in_scheduled_override_is_protected(self):
+        from apps.media_library.services import ProtectedAssetError, delete_asset
+
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        with self.assertRaises(ProtectedAssetError) as ctx:
+            delete_asset(self.portrait)
+        assert [ref["id"] for ref in ctx.exception.referencing_posts] == [str(self.post.id)]
+        assert MediaAsset.objects.filter(pk=self.portrait.pk).exists()
+
+    def test_asset_in_draft_override_can_be_deleted(self):
+        from apps.media_library.services import delete_asset
+
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+        delete_asset(self.portrait)
+        assert not MediaAsset.objects.filter(pk=self.portrait.pk).exists()
+

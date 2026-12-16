@@ -673,21 +673,29 @@ class PlatformPost(models.Model):
 
     @property
     def has_media_override(self) -> bool:
+        """Whether an override is stored; it may still resolve to nothing (see ``media_override_assets``)."""
         return bool(self.media_override_ids)
+
+    def media_override_assets(self) -> list:
+        """This platform's own ``MediaAsset`` rows, in order; ``[]`` when it uses the post's.
+
+        An id that no longer resolves to an asset the workspace may use (deleted,
+        or moved out of reach) is skipped. When none is left the override is
+        spent and the platform uses the post's media, which is also what the
+        composer shows when the post is reopened.
+        """
+        ids = self.media_override_ids
+        return resolve_media_assets(ids, self.post.workspace) if ids else []
 
     def effective_media_assets(self) -> list:
         """The ``MediaAsset`` rows this platform publishes, in publish order.
 
-        The platform's own media when it has an override, otherwise the post's
-        attachments. An override id that no longer resolves to an asset the
-        workspace may use is skipped.
+        The platform's own media when it has some left, otherwise the post's
+        attachments.
         """
-        ids = self.media_override_ids
-        if not ids:
-            return [
-                pm.media_asset for pm in self.post.media_attachments.select_related("media_asset").order_by("position")
-            ]
-        return resolve_media_assets(ids, self.post.workspace)
+        return self.media_override_assets() or [
+            pm.media_asset for pm in self.post.media_attachments.select_related("media_asset").order_by("position")
+        ]
 
     @property
     def platform(self):
