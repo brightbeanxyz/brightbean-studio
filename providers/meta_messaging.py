@@ -199,7 +199,13 @@ def fetch_instagram_page_messages(
             logger.warning("Instagram DM poll could not list recent conversations; will retry next poll")
         else:
             completed_calls += 1
-            queued = set(conversations)
+            # A half-read conversation is being paged from newest to oldest, so
+            # a message that arrived after its first page sits above the cursor
+            # and the rest of this read never sees it. Don't count it as
+            # queued: if it was updated, it goes in again behind itself and is
+            # read from the top once the current pass finishes.
+            half_read = bool(conversations and message_after)
+            queued = set(conversations[1:] if half_read else conversations)
             fresh = []
             for convo in data.get("data", []):
                 stamp = message_timestamp(convo.get("updated_time"))
@@ -212,7 +218,7 @@ def fetch_instagram_page_messages(
                 ):
                     fresh.append(convo_id)
             # Conversation 0 may be half read (message_after), so queue behind it.
-            at = 1 if conversations and message_after else 0
+            at = 1 if half_read else 0
             conversations[at:at] = fresh
             recent_watermark = newest_update(data) or recent_watermark
 

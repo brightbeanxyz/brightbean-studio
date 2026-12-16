@@ -115,6 +115,23 @@ def test_a_half_read_chat_is_not_interrupted_by_a_new_one():
     assert batch.poll_state["message_after"] == "cursor-in-old1"
 
 
+def test_a_half_read_chat_that_gets_a_new_message_is_read_again_from_the_top():
+    """The half-read pass pages older messages; the new one is above its cursor."""
+    state = {
+        "page_id": "page",
+        "owner_id": "owner",
+        "conversations": ["old1", "old2"],
+        "conversation_after": None,
+        "message_after": "cursor-in-old1",
+        "recent_watermark": T0,
+    }
+    graph = FakeGraph(conversations=[("old1", T1)], timeout_on={2})  # list ok, old1 times out
+    batch = _walk(graph, poll_state=state)
+
+    assert batch.poll_state["conversations"] == ["old1", "old1", "old2"]
+    assert batch.poll_state["message_after"] == "cursor-in-old1"
+
+
 def test_a_finished_walk_only_checks_recent_chats_next_time():
     """Re-walking the whole history every poll is what made the walk so slow."""
     first = _walk(FakeGraph())
