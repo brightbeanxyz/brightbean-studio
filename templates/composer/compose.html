@@ -2525,7 +2525,12 @@ function composerApp() {
                 this.hasMediaAttached = thumbs.length > 0;
                 this.hasVideoAttached = videoCount > 0;
                 this.hasSingleVideoAttached = thumbs.length === 1 && videoCount === 1;
-                this.hasSingleMediaAttached = thumbs.length === 1;
+                // A Story takes one image or video, as the save and preview
+                // enforce; a lone GIF or document is not offered the choice.
+                // Upload placeholders have no type yet and are given the
+                // benefit of the doubt until the server-rendered thumb lands.
+                const storyType = thumbs.length === 1 ? thumbs[0].dataset.mediaType : undefined;
+                this.hasSingleMediaAttached = thumbs.length === 1 && (!storyType || storyType === 'image' || storyType === 'video');
                 // The Story choice is only submitted while exactly one item is
                 // attached, so a preview drawn before this flipped (the first
                 // one on page load, or one racing an upload) showed the wrong
