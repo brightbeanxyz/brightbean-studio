@@ -780,3 +780,45 @@ class OverrideUploadGuardTests(PlatformMediaTestBase):
         guard = body[body.index("guardOverrideUploads(event) {") :][:600]
         assert "Object.values(this.overrideMediaUploading).some(Boolean)" in guard
         assert "event.preventDefault()" in guard
+
+
+class VersionDiffOverrideTests(PlatformMediaTestBase):
+    def _rows(self, ig_media=None, *, legacy=False):
+        rows = []
+        for account in (self.facebook, self.instagram):
+            row = {"social_account_id": str(account.id), "platform": account.platform, "caption_override": None}
+            if not legacy:
+                row["media_override"] = (ig_media or []) if account == self.instagram else []
+            rows.append(row)
+        return {"caption": "hello", "media": [], "platform_posts": rows}
+
+    def test_snapshot_from_before_overrides_is_not_a_platform_change(self):
+        from apps.approvals.views import _build_diff
+
+        diff = _build_diff(self._rows(legacy=True), self._rows())
+        assert diff["platforms_changed"] is False
+        assert diff["platform_media_changes"] == []
+
+    def test_override_change_is_shown_as_that_platforms_media(self):
+        from apps.approvals.views import _build_diff
+
+        diff = _build_diff(self._rows(), self._rows([str(self.portrait.id)]))
+        assert diff["platforms_changed"] is False
+        assert diff["platform_media_changes"] == [{"platform": "Instagram", "old": [], "new": [str(self.portrait.id)]}]
+
+    def test_diff_view_renders_the_platform_media_change(self):
+        from apps.composer.models import PostVersion
+
+        PostVersion.objects.create(
+            post=self.post, version_number=1, snapshot=self._rows(legacy=True), created_by=self.user
+        )
+        PostVersion.objects.create(
+            post=self.post, version_number=2, snapshot=self._rows([str(self.portrait.id)]), created_by=self.user
+        )
+        response = self.client.get(
+            reverse("approvals:version_diff", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+        )
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "Instagram Media Changes" in body
+        assert "Target platforms have been modified" not in body
