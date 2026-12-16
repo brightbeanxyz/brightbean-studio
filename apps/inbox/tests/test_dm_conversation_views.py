@@ -392,3 +392,27 @@ def test_new_dm_inherits_the_conversations_assignee(inbox_account, user, path):
     assert new.assigned_to == user
     # The assignee is the one told about it, not the managers.
     assert notify.call_args.args[0].assigned_to == user
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("auto_resolve", [True, False])
+def test_reply_status_covers_the_conversation_up_to_the_send(inbox_account, auto_resolve):
+    from apps.inbox import services
+    from apps.inbox.models import InboxSLAConfig
+
+    InboxSLAConfig.objects.create(workspace=inbox_account.workspace, is_active=True, auto_resolve_on_reply=auto_resolve)
+    older = _dm(inbox_account, "psid-1", "older", minutes_ago=10)
+    newer = _dm(inbox_account, "psid-1", "newer", minutes_ago=5)
+    # Arrives after the reply went out: nobody has answered it yet.
+    later = _dm(inbox_account, "psid-1", "later", minutes_ago=-5)
+    other = _dm(inbox_account, "psid-2", "other", minutes_ago=5)
+    InboxMessage.objects.bulk_create([older, newer, later, other])
+
+    # A draft on an older message answers the newer one too.
+    reply = services.create_reply_draft(message=older, body="answer")
+    with patch("apps.inbox.services._dispatch_to_platform", return_value="x"):
+        services.send_reply_now(reply)
+
+    expected = "resolved" if auto_resolve else "open"
+    statuses = dict(InboxMessage.objects.values_list("platform_message_id", "status"))
+    assert statuses == {"older": expected, "newer": expected, "later": "unread", "other": "unread"}
