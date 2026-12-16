@@ -190,7 +190,7 @@ def test_grouped_row_shows_how_many_messages_are_new(logged_in, inbox_workspace,
 
     html = _feed(logged_in, inbox_workspace)
 
-    assert "3 msgs · 2 new" in html
+    assert "3 msgs<span data-dm-new> · 2 new</span>" in html
     # Nothing new in a fully read conversation: no "0 new".
     assert "2 msgs</span>" in html
     assert "0 new" not in html

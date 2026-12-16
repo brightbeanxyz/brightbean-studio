@@ -275,7 +275,9 @@ function inboxController() {
             const row = document.getElementById('msg-' + id);
             if (row) {
                 row.classList.add('is-active');
+                /* Opening marks the whole conversation read, so drop its "N new" too */
                 row.classList.remove('is-unread');
+                row.querySelector('[data-dm-new]')?.remove();
             }
             /* Switch to detail panel on mobile */
             if (window.innerWidth < 768) {
