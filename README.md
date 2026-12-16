@@ -43,7 +43,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | **Media library** | Org- and workspace-scoped libraries with nested folders, auto-generated platform-optimized variants, alt text, and built-in Unsplash stock-photo search in the composer. |
 | **Client portal** | Passwordless 30-day magic-link access so clients can approve or reject posts without creating an account. |
 | **Notifications** | In-app, email, and webhook delivery with per-user preferences for every event type. |
-| **Security & ops** | Encrypted token & credential storage, Google SSO, Sentry support, and a 14-day reversible org-deletion grace period. 2FA (TOTP) is on the roadmap. |
+| **Security & ops** | Encrypted token & credential storage, Google SSO, Sentry support, and a 14-day org-deletion grace period for non-YouTube data. YouTube connections and copied API data are removed immediately when deletion is requested. 2FA (TOTP) is on the roadmap. |
 | **White-label friendly** | Per-workspace branding (logo, colors) and workspace defaults for hashtags, first comments, and posting templates. |
 
 ### A quick look
@@ -117,7 +117,7 @@ After deploying, set these environment variables in your platform's dashboard:
 | `EMAIL_HOST_PASSWORD` | No | SMTP password |
 | `GOOGLE_AUTH_CLIENT_ID` | No | For Google OAuth login. Get from [Google Cloud Console](https://console.cloud.google.com/) → Credentials. |
 | `GOOGLE_AUTH_CLIENT_SECRET` | No | Google OAuth secret |
-| `CUSTOM_SIGNUP_URL` | No | Where "Sign up" links point, e.g. a waitlist or marketing page: the login page's link, the email sent when someone resets the password of an address with no account, and the redirect after an owner deletes their organization. Must be an `http(s)://` URL or a path starting with `/`. Default: the built-in `/accounts/signup/`. That page stays open either way (so your page can link back to it), and people with a pending invite are always sent to it, since only it accepts the invite. |
+| `CUSTOM_SIGNUP_URL` | No | Where "Sign up" links point, e.g. a waitlist or marketing page: the login page's link, the email sent when someone resets the password of an address with no account, and the redirect after an owner deletes their organization. Must be an `http(s)://` URL or a path starting with `/`. Default: the built-in `/accounts/signup/`. With `SIGNUP_MODE=open` that page stays open either way (so your page can link back to it); with `invite` or `closed`, everyone who may not sign up is redirected here instead (see [Restricting Sign-up](#restricting-sign-up)). People with a pending invite are sent to the built-in signup, since only it accepts the invite (except with `closed`, where invites cannot create accounts). |
 | `UNSPLASH_ACCESS_KEY` | No | Enables Unsplash stock-photo search in the composer. Create a free app at [unsplash.com/developers](https://unsplash.com/developers). |
 
 For social media API keys, see [Platform Credentials](#platform-credentials). Full variable reference: `.env.example`.
@@ -226,7 +226,7 @@ python manage.py runserver
 Tab 3 - Background worker:
 ```bash
 source .venv/bin/activate
-python manage.py process_tasks
+python manage.py run_studio_worker
 ```
 
 Open http://localhost:8000 and log in with the superuser you created.
@@ -237,7 +237,7 @@ Open http://localhost:8000 and log in with the superuser you created.
 source .venv/bin/activate                # activate Python env
 python manage.py runserver               # start web server
 # (open another tab)
-python manage.py process_tasks           # start worker
+python manage.py run_studio_worker           # start worker
 ```
 
 > **Note:** SQLite is fine for local development and small deployments. For production or heavy concurrent usage, switch to PostgreSQL.
@@ -305,18 +305,69 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 | Platform | Config file | Notes |
 |----------|-------------|-------|
 | **Heroku** | `Procfile` + `app.json` | Deploy-button ready. Must use Basic+ dynos (Eco dynos break the worker). |
-| **Railway** | `railway.toml` | The [one-click template](https://railway.com/deploy/brightbean-studio) provisions three services: web (Gunicorn, runs `migrate` on startup), worker (`python manage.py process_tasks`), and managed PostgreSQL. The web service's startup `migrate` fires the `post_migrate` hooks that register the recurring tasks, so scheduling works out of the box. |
+| **Railway** | `railway.toml` | The [one-click template](https://railway.com/deploy/brightbean-studio) provisions three services: web (Gunicorn, runs `migrate` on startup), worker (`python manage.py run_studio_worker`), and managed PostgreSQL. The web service's startup `migrate` fires the `post_migrate` hooks that register the recurring tasks, so scheduling works out of the box. |
 | **Render** | `render.yaml` | Blueprint with web, worker, PostgreSQL. Must use paid tier. |
 
 All platforms with ephemeral filesystems require `STORAGE_BACKEND=s3` - see `.env.example` for S3 configuration.
 
 **Memory sizing.** Importing the app costs roughly 100 MB before it serves a request, and a warmed Gunicorn worker settles near 200 MB - so the shipped command runs a single threaded worker (`--workers 1 --threads 4`), which fits a 512 MB dyno with room for media handling. Raise `--workers` only when you raise the memory to match; a rule of thumb is 250 MB per worker. Do **not** add `--max-requests`: gthread stops heartbeating at the start of the request that trips the counter, so the arbiter kills the worker mid-request once `--timeout` (30s) passes - which drops whichever upload happened to be that request, and uploads here can be up to 1 GB. The `worker` process needs the same headroom: it downloads videos to disk and streams them to the platform, and if it is killed mid-publish (Heroku's R15, an OOM kill, a deploy) the affected post is failed by the confirmation sweep rather than left in limbo.
 
-**Why the worker runs with `--duration 3600`.** `process_tasks` is a single non-forking process that runs every task in the same heap and never restarts, so a peak allocation raises RSS permanently - CPython and glibc keep the freed pages in their own arenas. Left alone it ratchets: on a 512 MB Basic dyno it climbed from ~280 MB after a deploy to 566 MB over 15 hours and sat at 110% of quota. `--duration` is checked at the *top* of the run loop, so a task in flight always finishes; the process then exits 0 between tasks and the platform restarts it at its floor. Nothing is lost - a recycle cannot interrupt a publish, and `confirm_pending_publishes` settles anything in flight regardless. Don't go below ~1800s, where Heroku's crash cool-off starts to engage. Other deploy targets keep the plain command: `docker-compose.yml` has no `restart:` policy on the worker, so there a clean exit would simply stop it.
+**One worker, reserved publishing capacity.** `run_studio_worker` runs one process with two task execution threads: one for publishing and publish confirmation, and one for inbox sync, analytics, health checks, media, and maintenance. It claims jobs only when their thread is available and keeps the existing database locks, retries, and repeating schedules. Task logs include dispatch delay and execution duration. The default dispatcher poll interval is one second (`--sleep`). With the shipped publisher and web concurrency limits, peak database demand is 17 connections, below the 20-connection PostgreSQL limit.
+
+**Why Heroku uses `--duration 3600`.** Peak allocations can raise RSS permanently because CPython and glibc retain freed pages. Hourly recycling stops admitting general work first, while publishing continues until that job finishes; the publishing thread then drains and the process exits cleanly. SIGINT/SIGTERM stop admission on both threads and let in-flight work finish, subject to the platform's shutdown grace period. Unfinished jobs retain their locks for normal recovery. Don't go below ~1800s, where Heroku's crash cool-off starts to engage. Docker, Render, and Railway use the command without a duration, so they do not depend on a clean-exit restart policy. The legacy `python manage.py process_tasks` command remains available for rollback.
 
 **`MALLOC_ARENA_MAX`.** glibc gives each thread its own arena (up to 64 MB) capped at `8 x nproc`, and containers report the host's core count, so the cap is effectively unbounded. This app has real thread churn - the publisher builds a fresh pool every 15s and boto3's managed transfer adds ten threads per download - and those arenas are never returned to the OS. On Heroku this is already set to 2 by the repo's `.profile`, which applies to web, worker, the release phase and one-off `heroku run` dynos alike; it is written as a default rather than an override, so a config var still wins if you want to tune it. Deploy targets that build from the `Dockerfile` (Render, Railway, docker-compose) do not read `.profile` - set it in their own environment config if the host is memory-tight.
 
 See `architecture.md` for detailed per-platform instructions and cost breakdowns.
+
+### Restricting Sign-up
+
+A self-hosted install has to be reachable from the internet — that is where
+the platforms deliver OAuth callbacks and webhooks — so by default anyone
+who finds the domain can create an account. `SIGNUP_MODE` controls that:
+
+| Value | Who may create an account |
+|---|---|
+| `open` (default) | Anyone. |
+| `invite` | Only visitors who followed a valid invitation link. |
+| `closed` | Nobody. Create accounts in the Django admin. Invitations can only be sent to people who already have an account. |
+
+```bash
+SIGNUP_MODE=invite
+```
+
+Applies to both the email form and social logins — guarding only the form
+would leave the provider callback open, since `SOCIALACCOUNT_AUTO_SIGNUP`
+creates the account there without ever rendering the signup page.
+
+**Signing in is never affected**, including for users who authenticate
+through Google: an existing account is connected by email rather than
+signed up.
+
+In `invite` mode the invitation must be unaccepted and unexpired, so a
+single link cannot be reused indefinitely. Invitations are sent from
+**Settings → Members**.
+
+What a visitor who may not sign up sees depends on `CUSTOM_SIGNUP_URL`:
+
+- **Empty:** a "Sign-up is closed" page, and the login page hides its
+  "Sign up" link.
+- **Set** (e.g. `https://example.com/signup`): they are redirected there —
+  from `/accounts/signup/` and from the Google callback alike, before any
+  account is created — and the login page's "Sign up" link points there too.
+  In `invite` mode, visitors with a valid invitation still get the built-in
+  signup. Studio refuses to start if the URL points back at its own
+  `/accounts/signup/`, which would loop.
+
+Things to expect with a redirect: a new Google user goes through Google's
+consent screen before being redirected; someone whose Google email differs
+from the email of their existing account counts as new; and an invitee who
+opens the link in one browser and signs up in another has no invitation
+there.
+
+An unrecognised value stops the app at startup rather than falling back to
+a default — a typo that silently leaves sign-up open is the failure worth
+being loud about.
 
 ## Project Structure
 
@@ -465,6 +516,14 @@ Message controls → Connected tools → Allow access to messages**. Reconnect e
 accounts after adding permissions, including permissions in any Login for Business
 configuration. Missing DM permissions do not disable publishing or comment polling.
 
+Self-hosted installations must configure the required permissions and access
+levels on their own Meta apps.
+
+When `PLATFORM_FACEBOOK_CONFIG_ID` is set, Facebook Login for Business gets its
+permissions from Meta's configuration rather than the OAuth scope list. Include
+`instagram_manage_messages` and `pages_manage_metadata` in that configuration;
+changing the code's scope list does not change Meta's configuration.
+
 For external customers, complete Meta App Review, the required Advanced Access,
 and business verification. Prepare a review recording showing login and account
 selection, a customer DM appearing in Studio, an incoming attachment, a text reply,
@@ -595,9 +654,39 @@ If you set only the Path B (Company) credentials, Brightbean Studio automaticall
 
 YouTube and Google Business Profile share the same Google Cloud credentials.
 
+YouTube analytics uses native channel reports: views, total watch time, average
+percentage viewed, likes, comments, shares and subscribers gained. The 7/30/90-day
+windows follow Pacific calendar dates and end yesterday. Missing reports remain
+unavailable; daily chart gaps are not reconstructed from lifetime totals. YouTube
+engagement rates are not calculated. Headline averages come from the whole-period
+report rather than averages of daily percentages.
+
+Existing YouTube connections keep their grants and do not require a migration
+reconnect. New connections and voluntary renewals record the user who authorized
+them. Disconnecting YouTube, deleting that recorded authorizing user, or requesting
+organization deletion immediately removes YouTube connections and copied API data,
+including comment and publish-error notification copies. Original authored posts
+and uploaded media remain; other organization data keeps its 14-day deletion grace
+period. Cancelling organization deletion requires reconnecting YouTube.
+
+The daily YouTube compliance worker checks authorization and retained video
+existence in every connection status, including videos older than 90 days. Copied
+profiles/comments are refreshed by day 25 and removed by day 29 if retrieval still
+fails. Authorized statistical history is retained for 180 days; current lifetime
+statistics also require verified authorization and video existence. Revocation is
+attempted after local cleanup commits; transient failures use an encrypted outbox
+that expires after seven days.
+
+Automatic age-based enforcement defaults to off until staging counts and worker
+execution have been reviewed (`YOUTUBE_COMPLIANCE_ENFORCEMENT=false`). Explicit
+deletion requests and confirmed permanent grant rejection still trigger immediate
+cleanup. See [the YouTube audit implementation and rollout notes](development_specs/youtube-audit-remediation.md)
+before enabling enforcement. Intelligence is outside this remediation.
+
 1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a new project (or select an existing one)
 2. Enable the following APIs under **APIs & Services → Library**:
    - **YouTube Data API v3** (for YouTube)
+   - **YouTube Analytics API** (for native YouTube channel reports)
    - **My Business Account Management API**, **My Business Business Information API**, and **Google My Business API** (for Google Business Profile)
 3. Go to **APIs & Services → Credentials** and create an **OAuth 2.0 Client ID** (type: Web application)
 4. Add the following redirect URIs under **Authorized redirect URIs**:
@@ -820,7 +909,7 @@ The redirect URI registered on the platform must exactly match `{APP_URL}/social
 Threads uses its own App ID, not the Facebook one. Set `PLATFORM_THREADS_APP_ID` / `PLATFORM_THREADS_APP_SECRET` from **Use cases → Access the Threads API → Settings**, and register `{APP_URL}/social-accounts/callback/threads/` in that same panel — the Facebook Login redirect URI list does not cover Threads. See the [Meta](#meta-facebook-instagram-threads) section.
 
 **Background tasks not running (posts not publishing)**
-Make sure the worker is running: `python manage.py process_tasks`. In Docker: check `docker compose logs worker`.
+Make sure the worker is running: `python manage.py run_studio_worker`. In Docker: check `docker compose logs worker`.
 
 **A post is stuck on "Publishing"**
 It shouldn't stay there. `confirm_pending_publishes` runs every 60s and settles anything in that status: asynchronous publishes (TikTok accepts the upload, then transcodes) are confirmed against the platform and marked published or failed with the platform's own reason, and a post whose worker died mid-publish is failed after `PUBLISHER_STALE_PUBLISHING_TIMEOUT` so it becomes editable and retryable again. It is never re-published automatically - we can't tell "the platform never saw it" from "the platform took it and we crashed before recording that", and a duplicate video on a live account can't be undone. A third case is kept distinct on purpose: when the platform accepted the upload but we can't reach it to ask what happened, the sweep keeps reconciling for `PUBLISHER_UNCONFIRMED_TIMEOUT` (6h by default) and, if it never learns the answer, fails the post with copy that tells the user to **check the account before republishing** rather than to try again - the post may already be live. If posts sit on "Publishing" for longer than that, the worker isn't running (see above) or is being killed repeatedly - check its memory.

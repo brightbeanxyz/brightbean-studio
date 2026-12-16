@@ -277,6 +277,54 @@ if CUSTOM_SIGNUP_URL and (
         "without spaces (put .env comments on their own line)."
     )
 
+# Who may create an account. Applies to both the email form and social
+# logins; signing in with an existing account is never affected.
+#
+#   open    anyone can sign up (default — unchanged behaviour)
+#   invite  only visitors who followed a valid invitation link
+#   closed  nobody; accounts are created in the Django admin
+#
+# A deployment reachable from the internet — which it has to be, so the
+# platforms can deliver OAuth callbacks and webhooks — is open to the world
+# on "open". Self-hosters usually want "invite".
+SIGNUP_MODE = env("SIGNUP_MODE", default="open").strip().lower()
+if SIGNUP_MODE not in {"open", "invite", "closed"}:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        f"SIGNUP_MODE must be one of open, invite, closed — got {SIGNUP_MODE!r}. "
+        "Refusing to guess, because falling back to a default would silently "
+        "leave signup open."
+    )
+# Outside open mode, visitors who may not sign up are redirected from
+# /accounts/signup/ to CUSTOM_SIGNUP_URL — pointing it back there would loop.
+# "This site" is APP_URL's host or any ALLOWED_HOSTS entry ("." prefix matches
+# subdomains); hostnames compare case-insensitively, ports are ignored.
+_custom_signup = urlparse(CUSTOM_SIGNUP_URL)
+_custom_signup_host = _custom_signup.hostname or ""
+
+
+def _is_own_host(host):
+    if not host:
+        return True
+    for pattern in [urlparse(APP_URL).hostname or "", *(h.lower() for h in ALLOWED_HOSTS)]:
+        if host == pattern or (pattern.startswith(".") and (host == pattern[1:] or host.endswith(pattern))):
+            return True
+    return False
+
+
+if (
+    SIGNUP_MODE != "open"
+    and _custom_signup.path.rstrip("/") == "/accounts/signup"
+    and _is_own_host(_custom_signup_host)
+):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        f"CUSTOM_SIGNUP_URL points at Studio's own signup page, which redirects to "
+        f"CUSTOM_SIGNUP_URL when SIGNUP_MODE={SIGNUP_MODE}. Leave it empty or point it elsewhere."
+    )
+
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
@@ -452,6 +500,7 @@ if SENTRY_DSN:
     )
 
 # Platform credentials env vars (cloud version)
+PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED = env.bool("PLATFORM_INSTAGRAM_FACEBOOK_DM_SCOPES_ENABLED", default=True)
 _META_CREDENTIALS = {
     "app_id": env("PLATFORM_FACEBOOK_APP_ID", default=""),
     "app_secret": env("PLATFORM_FACEBOOK_APP_SECRET", default=""),
@@ -609,6 +658,7 @@ INBOX_DEEP_SWEEP_SECONDS = env.int("INBOX_DEEP_SWEEP_SECONDS", default=7 * 24 * 
 FACEBOOK_WEBHOOK_VERIFY_TOKEN = env("FACEBOOK_WEBHOOK_VERIFY_TOKEN", default="")
 INSTAGRAM_LOGIN_WEBHOOK_VERIFY_TOKEN = env("INSTAGRAM_LOGIN_WEBHOOK_VERIFY_TOKEN", default="")
 YOUTUBE_WEBHOOK_SECRET = env("YOUTUBE_WEBHOOK_SECRET", default="")
+YOUTUBE_COMPLIANCE_ENFORCEMENT = env.bool("YOUTUBE_COMPLIANCE_ENFORCEMENT", default=False)
 
 # Rate limiting
 RATELIMIT_ENABLE = not DEBUG

@@ -24,6 +24,7 @@ from .meta_insights import fetch_insights_safe
 from .meta_messaging import (
     InstagramMessageBatch,
     build_send_payload,
+    enabled,
     fetch_instagram_page_messages,
     merge_page_message_subscription,
     meta_subscription_needs_reconnect,
@@ -92,7 +93,7 @@ INSTAGRAM_MEDIA_FIELDS = [
 
 # Polling settings for container status checks
 CONTAINER_POLL_INTERVAL = 2  # seconds
-CONTAINER_POLL_MAX_ATTEMPTS = 60
+CONTAINER_POLL_TIMEOUT = 120  # seconds
 
 
 class InstagramProvider(SocialProvider):
@@ -153,6 +154,23 @@ class InstagramProvider(SocialProvider):
         ]
 
     @property
+    def dm_oauth_scopes_enabled(self) -> bool:
+        return enabled(self.credentials.get("dm_oauth_scopes_enabled", True))
+
+    @property
+    def oauth_scopes(self) -> list[str]:
+        """Request messaging by default unless the deployment opts out.
+
+        Keep required_scopes complete: grant readback and existing DM access
+        must continue to depend on the token, not this permission-request setting.
+        """
+        return [
+            scope
+            for scope in self.required_scopes
+            if scope != "instagram_manage_messages" or self.dm_oauth_scopes_enabled
+        ]
+
+    @property
     def rate_limits(self) -> RateLimitConfig:
         return RateLimitConfig(
             requests_per_hour=200,
@@ -170,7 +188,7 @@ class InstagramProvider(SocialProvider):
             client_id=self.credentials["client_id"],
             redirect_uri=redirect_uri,
             state=state,
-            scopes=self.required_scopes,
+            scopes=self.oauth_scopes,
             config_id=str(self.credentials.get("config_id") or "").strip(),
         )
         return f"{OAUTH_URL}?{urlencode(params)}"
@@ -413,7 +431,8 @@ class InstagramProvider(SocialProvider):
 
     def _wait_for_container(self, access_token: str, container_id: str) -> None:
         """Poll container status until FINISHED or error."""
-        for _ in range(CONTAINER_POLL_MAX_ATTEMPTS):
+
+        def finished() -> bool:
             resp = self._request(
                 "GET",
                 f"{BASE_URL}/{container_id}",
@@ -422,21 +441,19 @@ class InstagramProvider(SocialProvider):
             )
             data = resp.json()
             status = data.get("status_code", "")
-
-            if status == "FINISHED":
-                return
             if status == "ERROR":
                 raise PublishError(
                     f"Instagram container failed: {data.get('status', 'unknown error')}",
                     platform=self.platform_name,
                     raw_response=data,
                 )
+            return status == "FINISHED"
 
-            time.sleep(CONTAINER_POLL_INTERVAL)
-
-        raise PublishError(
-            "Instagram container processing timed out",
-            platform=self.platform_name,
+        self._poll_until(
+            finished,
+            deadline=time.monotonic() + CONTAINER_POLL_TIMEOUT,
+            interval=CONTAINER_POLL_INTERVAL,
+            on_timeout=lambda: PublishError("Instagram container processing timed out", platform=self.platform_name),
         )
 
     def _publish_container(self, access_token: str, ig_user_id: str, container_id: str) -> PublishResult:
@@ -778,10 +795,14 @@ class InstagramProvider(SocialProvider):
         page_id = self.credentials.get("page_id")
         if page_id:
             missing = set(self.credentials.get("missing_scopes", []))
-            if (
-                missing & {"instagram_manage_messages", "pages_manage_metadata"}
-                or self.credentials.get("messaging_access") is False
-            ):
+            if "pages_manage_metadata" in missing:
+                failures.append("DM notifications require Page metadata permissions. Reconnect Instagram.")
+                needs_reconnect = True
+            elif "instagram_manage_messages" in missing and not self.dm_oauth_scopes_enabled:
+                # The account cannot grant a permission we deliberately omit.
+                # Keep its comment subscription without prompting a reconnect.
+                pass
+            elif "instagram_manage_messages" in missing or self.credentials.get("messaging_access") is False:
                 failures.append(
                     "DM notifications require messaging permissions and Page messaging access. Reconnect Instagram."
                 )

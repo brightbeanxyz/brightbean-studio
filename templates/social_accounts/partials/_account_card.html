@@ -11,7 +11,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
             <img src="{{ account.avatar_url }}" alt="{{ account.account_name|default:account.account_handle }}" class="w-11 h-11 rounded-full object-cover ring-2 ring-stone-100">
             {% else %}
             <div class="w-11 h-11 rounded-full bg-stone-100 flex items-center justify-center text-stone-400">
-                {% include "social_accounts/partials/_platform_icon.html" with platform=account.platform size="5" %}
+                {% if account.platform == "youtube" %}<span class="font-semibold">{{ account.account_name|default:account.account_handle|make_list|first|upper }}</span>{% else %}{% include "social_accounts/partials/_platform_icon.html" with platform=account.platform size="5" %}{% endif %}
             </div>
             {% endif %}
         </div>
@@ -21,7 +21,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
             <div class="flex items-center gap-2 mb-1">
                 <h3 class="text-sm font-semibold text-stone-900 truncate">{{ account.account_name|default:account.account_handle }}</h3>
                 <span class="flex-shrink-0 text-stone-400">
-                    {% include "social_accounts/partials/_platform_icon.html" with platform=account.platform size="4" %}
+                    {% if account.platform == "youtube" %}<a href="https://www.youtube.com/channel/{{ account.account_platform_id|urlencode }}" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-stone-500 underline underline-offset-2">YouTube</a>{% else %}{% include "social_accounts/partials/_platform_icon.html" with platform=account.platform size="4" %}{% endif %}
                 </span>
             </div>
             {% if account.account_handle %}
@@ -30,7 +30,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
             <div class="flex items-center gap-3 mt-2">
                 {% include "social_accounts/partials/_status_badge.html" with status=account.connection_status error=account.last_error %}
                 {% if account.follower_count %}
-                <span class="text-xs text-stone-400">{{ account.follower_count|format_number }} followers</span>
+                <span class="text-xs text-stone-400">{{ account.follower_count|format_number }} {% if account.platform == "youtube" %}subscribers{% else %}followers{% endif %}</span>
                 {% endif %}
             </div>
         </div>
@@ -75,8 +75,11 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                     {% endif %}
                 </p>
                 <p class="text-xs text-stone-500 mb-3">
-                    Its analytics, inbox messages and posts made only for it are deleted from BrightBean.
-                    Posts shared with other channels stay.
+                    {% if account.platform == "youtube" %}
+                    YouTube data, analytics and copied comments are deleted immediately, including notification copies. Your original uploads and posts shared with other channels stay.
+                    {% else %}
+                    Its analytics, inbox messages and posts made only for it are deleted from BrightBean. Posts shared with other channels stay.
+                    {% endif %}
                 </p>
                 <div class="flex gap-2 justify-end">
                     <button @click="confirmDisconnect = false" class="px-3 py-1.5 text-xs font-semibold text-stone-600 bg-stone-100 rounded-full hover:bg-stone-200 transition-colors cursor-pointer">Cancel</button>
@@ -116,7 +119,9 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     </div>
     {% endif %}
 
-    {% if account.messaging_access is False %}
+    {% if account.instagram_dm_permission_request_disabled %}
+    <p class="mt-3 text-xs text-amber-800">Instagram DM access is unavailable for this connection. Contact your administrator to enable it.</p>
+    {% elif account.messaging_access is False %}
     <p class="mt-3 text-xs text-amber-800">DMs unavailable: grant messaging access on the linked Facebook Page, then reconnect this account.</p>
     {% endif %}
     {% if account.last_error and account.connection_status == "error" %}
@@ -139,15 +144,16 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
     Reconnect, which is the only thing that helps. ``retry_webhooks`` refuses
     the same accounts, so the two never disagree about what is on offer.
     {% endcomment %}
-    {% if account.webhooks_active is False and not account.needs_reconnect %}
+    {% with webhook_warning=account.webhook_warning %}
+    {% if webhook_warning and not account.needs_reconnect %}
     <div class="mt-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
         <div class="flex items-start justify-between gap-3">
             <p class="text-xs text-amber-800">
                 <span class="font-semibold">Some real-time inbox updates are unavailable.</span>
-                {{ account.webhook_error|default:"We couldn't set up real-time updates for this account." }}
+                {{ webhook_warning.message|default:"We couldn't set up real-time updates for this account." }}
                 Activity with the required permissions can still arrive through polling.
             </p>
-            {% if account.webhook_needs_reconnect %}
+            {% if webhook_warning.needs_reconnect %}
             <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=workspace_id account_id=account.id %}">
                 {% csrf_token %}
                 <button type="submit" class="inline-flex flex-shrink-0 items-center whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-100 rounded-full hover:bg-amber-200 transition-colors cursor-pointer">
@@ -180,6 +186,7 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
         </div>
     </div>
     {% endif %}
+    {% endwith %}
 
     <!-- Posting Schedule -->
     {% if account.connection_status == "connected" %}

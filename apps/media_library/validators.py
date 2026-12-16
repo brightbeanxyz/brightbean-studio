@@ -13,6 +13,11 @@ ALLOWED_MIME_TYPES = {
         "image/png",
         "image/webp",
         "image/gif",
+        # HEIF/HEIC is what an iPhone shoots by default. Pillow reads it via
+        # pillow-heif (registered in MediaLibraryConfig.ready), and processing
+        # replaces the stored file with a JPEG (see TRANSCODED_IMAGE_MIMES).
+        "image/heic",
+        "image/heif",
     ],
     "video": [
         "video/mp4",
@@ -34,8 +39,14 @@ ALL_ALLOWED_MIMES = set()
 for mimes in ALLOWED_MIME_TYPES.values():
     ALL_ALLOWED_MIMES.update(mimes)
 
+# Image formats that are stored and served as uploaded. HEIF/HEIC is accepted
+# into the media library but re-encoded as JPEG when it is processed, because
+# most browsers cannot display it and no platform we publish to accepts it.
+BROWSER_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+TRANSCODED_IMAGE_MIMES = frozenset({"image/heic", "image/heif"})
+
 ALLOWED_EXTENSIONS = {
-    "image": ["jpg", "jpeg", "png", "webp", "gif"],
+    "image": ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"],
     "video": ["mp4", "mov", "avi", "webm"],
     "document": ["pdf"],
 }
@@ -57,6 +68,8 @@ CANONICAL_EXTENSION = {
     "image/png": "png",
     "image/webp": "webp",
     "image/gif": "gif",
+    "image/heic": "heic",
+    "image/heif": "heif",
     "video/mp4": "mp4",
     "video/quicktime": "mov",
     "video/x-msvideo": "avi",
@@ -104,6 +117,12 @@ def storage_filename(original_name, sniffed_mime):
     return f"{stem or 'upload'}.{extension}"
 
 
+_STILL_IMAGE_FTYP_BRANDS = frozenset(
+    {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"}
+)
+_LEGACY_QUICKTIME_ATOMS = frozenset({b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot"})
+
+
 # Magic-byte signatures for sniffing the *real* MIME of an uploaded file.
 # Trusting `uploaded_file.content_type` is unsafe because that value is set by
 # the client. Sniffing the first bytes prevents masquerade attacks (e.g. an
@@ -141,12 +160,37 @@ def sniff_mime(file_obj):
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
     if head[4:8] == b"ftyp":
-        # ISO Base Media: covers MP4, MOV/QuickTime, M4V. Brand-sniffing would
-        # let us split mov from mp4, but our allow-list treats both as video.
+        # ISO Base Media: covers MP4, MOV/QuickTime, M4V — and HEIF/HEIC, which
+        # is a still image in the same container. The major brand is the only
+        # thing separating them, so it has to be read before the video default:
+        # a .HEIC off an iPhone otherwise sniffs as video/mp4 and is stored as
+        # a video, thumbnailed by ffmpeg and never openable by Pillow.
         brand = head[8:12]
+        # mif1/msf1 are generic HEIF-family brands that AVIF files use as their
+        # major brand too, naming "avif" only among the compatible brands that
+        # follow (size, "ftyp", major, minor version, then 4-byte brands).
+        # pillow-heif cannot decode AVIF, so that file has to be refused here
+        # rather than accepted as HEIF and failed later in processing.
+        box_end = min(int.from_bytes(head[:4], "big"), len(head))
+        compatible = {head[i : i + 4] for i in range(16, box_end - 3, 4)}
+        if brand in (b"mif1", b"msf1") and compatible & {b"avif", b"avis"}:
+            return None
+        if brand in (b"heic", b"heix", b"heim", b"heis"):
+            return "image/heic"
+        if brand in (b"mif1", b"msf1", b"hevc", b"hevx", b"hevm", b"hevs"):
+            return "image/heif"
+        # HEIC/HEIF are recognised above, so of this set only AVIF gets here.
+        if brand in _STILL_IMAGE_FTYP_BRANDS:
+            # HEIC/AVIF photos share the container. Calling them video/mp4
+            # stored an iPhone photo as a broken .mp4 that failed processing
+            # and publishing; refusing says plainly that the format is unsupported.
+            return None
         if brand in (b"qt  ",):
             return "video/quicktime"
         return "video/mp4"
+    if head[4:8] in _LEGACY_QUICKTIME_ATOMS:
+        # Older QuickTime files open with a moov/mdat/wide/free atom and no ftyp.
+        return "video/quicktime"
     if head.startswith(b"\x1aE\xdf\xa3"):
         return "video/webm"
     if head.startswith(b"RIFF") and head[8:12] == b"AVI ":
@@ -154,6 +198,23 @@ def sniff_mime(file_obj):
     if head.startswith(b"%PDF-"):
         return "application/pdf"
     return None
+
+
+def image_upload_name(uploaded_file):
+    """The name to store a small image upload under, or None if it isn't one.
+
+    For the uploads that skip ``create_asset`` (avatars, workspace logos):
+    decide by the sniffed bytes rather than the client's Content-Type, and
+    rename to the extension those bytes justify, so a logo can't be stored as
+    "probe.html" and served back as a page on the app's origin.
+    """
+    sniffed = sniff_mime(uploaded_file)
+    # Avatars and logos are served to browsers exactly as uploaded, with no
+    # processing step in between, so only formats every browser can draw.
+    # HEIF is a media-library format only: processing turns it into a JPEG.
+    if sniffed not in BROWSER_IMAGE_MIMES:
+        return None
+    return storage_filename(uploaded_file.name, sniffed)
 
 
 def validate_file(uploaded_file):
@@ -230,6 +291,12 @@ def _image_pixel_errors(uploaded_file) -> list[str]:
             uploaded_file.seek(0)
 
 
-def get_accepted_file_types():
-    """Return a comma-separated string of accepted MIME types for HTML file input."""
-    return ",".join(sorted(ALL_ALLOWED_MIMES))
+def get_accepted_file_types(*kinds):
+    """Return a comma-separated string of accepted MIME types for HTML file input.
+
+    With ``kinds`` (e.g. ``"image", "video"``), only those groups of
+    ``ALLOWED_MIME_TYPES``; otherwise everything the library accepts.
+    """
+    if not kinds:
+        return ",".join(sorted(ALL_ALLOWED_MIMES))
+    return ",".join(sorted(mime for kind in kinds for mime in ALLOWED_MIME_TYPES[kind]))
