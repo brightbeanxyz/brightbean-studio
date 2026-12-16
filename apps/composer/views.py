@@ -1026,8 +1026,23 @@ def _transition_post_children(post, target, *, allow_via_draft=True, only=None):
 
 
 def _base_content_snapshot(post):
-    """Reviewable base content used to detect edits to an approved post."""
-    return (post.title, post.caption, post.first_comment, tuple(post.tags or []))
+    """Reviewable base content used to detect edits to an approved post.
+
+    Includes each platform's own media: it is published in place of the post's
+    attachments, and changing those already sends the post back for review.
+    """
+    own_media = (
+        sorted(
+            (str(pp.social_account_id), tuple(pp.media_override_ids))
+            for pp in post.platform_posts.exclude(platform_specific_media=None).only(
+                "social_account_id", "platform_specific_media"
+            )
+            if pp.media_override_ids
+        )
+        if post.pk
+        else []
+    )
+    return (post.title, post.caption, post.first_comment, tuple(post.tags or []), tuple(own_media))
 
 
 def _revert_approved_to_review(post):

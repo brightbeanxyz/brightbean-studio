@@ -408,3 +408,45 @@ class OverrideAssetDeletionTests(PlatformMediaTestBase):
         delete_asset(self.portrait)
         assert not MediaAsset.objects.filter(pk=self.portrait.pk).exists()
 
+
+class ApprovedOverrideEditTests(PlatformMediaTestBase):
+    """Changing one platform's media on an approved post sends it back for review,
+    exactly like changing the post's own media does."""
+
+    def setUp(self):
+        super().setUp()
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.APPROVED)
+        self.ig_pp.refresh_from_db()
+        self.save_url = reverse(
+            "composer:save_post_edit",
+            kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id},
+        )
+
+    def _save(self, ig_media):
+        return self.client.post(
+            self.save_url,
+            {
+                "action": "save_draft",
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.instagram.id}",
+                f"override_media_panel_{self.facebook.id}": "1",
+                f"override_media_panel_{self.instagram.id}": "1",
+                f"override_media_{self.instagram.id}": ig_media,
+            },
+        )
+
+    def test_changing_override_media_reverts_approved(self):
+        response = self._save(str(self.portrait.id))
+        assert response.status_code in (200, 302), response.content[:300]
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+        assert self.ig_pp.status == PlatformPost.Status.PENDING_REVIEW
+
+    def test_unchanged_override_keeps_approved(self):
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+        self._save(str(self.portrait.id))
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.status == PlatformPost.Status.APPROVED
