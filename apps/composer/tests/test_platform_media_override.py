@@ -474,3 +474,66 @@ class ApprovedOverrideEditTests(PlatformMediaTestBase):
         self._save(str(self.portrait.id))
         self.ig_pp.refresh_from_db()
         assert self.ig_pp.status == PlatformPost.Status.APPROVED
+
+
+class ApprovedOverrideQueueTests(PlatformMediaTestBase):
+    """Add to Queue / Prioritise hit the same re-review check as Schedule and Publish Now:
+    a changed override must not take an approved child into a queue slot."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import time
+
+        from apps.calendar.models import PostingSlot, Queue
+
+        for account in (self.facebook, self.instagram):
+            for day in range(7):
+                PostingSlot.objects.create(social_account=account, day_of_week=day, time=time(9, 0))
+            Queue.objects.create(workspace=self.workspace, name=account.account_name, social_account=account)
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.APPROVED)
+        self.save_url = reverse(
+            "composer:save_post_edit",
+            kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id},
+        )
+
+    def _queue(self, action, ig_media):
+        return self.client.post(
+            self.save_url,
+            {
+                "action": action,
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.instagram.id}",
+                f"override_media_panel_{self.facebook.id}": "1",
+                f"override_media_panel_{self.instagram.id}": "1",
+                f"override_media_{self.instagram.id}": ig_media,
+            },
+        )
+
+    def test_changed_override_is_not_queued_without_review(self):
+        from apps.calendar.models import QueueEntry
+
+        for action in ("add_to_queue", "add_to_queue_priority"):
+            with self.subTest(action=action):
+                PlatformPost.objects.filter(post=self.post).update(
+                    status=PlatformPost.Status.APPROVED, platform_specific_media=None
+                )
+                response = self._queue(action, str(self.portrait.id))
+                assert response.status_code in (200, 204, 302), response.content[:300]
+                self.ig_pp.refresh_from_db()
+                assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+                assert self.ig_pp.status == PlatformPost.Status.PENDING_REVIEW
+                assert self.ig_pp.scheduled_at is None
+                assert not QueueEntry.objects.filter(post=self.post).exists()
+
+    def test_unchanged_override_still_queues(self):
+        from apps.calendar.models import QueueEntry
+
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save(update_fields=["platform_specific_media"])
+        response = self._queue("add_to_queue", str(self.portrait.id))
+        assert response.status_code in (200, 204, 302), response.content[:300]
+        statuses = set(PlatformPost.objects.filter(post=self.post).values_list("status", flat=True))
+        assert statuses == {PlatformPost.Status.SCHEDULED}
+        assert QueueEntry.objects.filter(post=self.post).count() == 2

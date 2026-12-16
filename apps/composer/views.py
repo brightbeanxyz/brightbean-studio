@@ -1067,6 +1067,28 @@ def _revert_approved_to_review(post):
     return reverted
 
 
+def _revert_if_content_changed(post, orig_content):
+    """Send approved children back for review when this save changed reviewable content.
+
+    ``orig_content`` is the ``_base_content_snapshot`` taken before the save
+    (``None`` for a new post). Returns the reverted children, so a publish
+    action in the same save can leave them out instead of scheduling the
+    just-edited, no-longer-approved content.
+    """
+    if orig_content is None or _base_content_snapshot(post) == orig_content:
+        return []
+    return _revert_approved_to_review(post)
+
+
+def _without_reverted(post, only, reverted):
+    """``only`` (``None`` = every child) minus the children in ``reverted``."""
+    if not reverted:
+        return only
+    reverted_ids = {str(pp.id) for pp in reverted}
+    candidates = only if only is not None else [pp.id for pp in post.platform_posts.all()]
+    return [pid for pid in candidates if str(pid) not in reverted_ids]
+
+
 def _platform_status_map(post):
     """Return ``{platform_post_id: status}`` for HTMX response headers."""
     return {str(pp.id): pp.status for pp in post.platform_posts.all()}
@@ -1223,6 +1245,11 @@ def save_post(request, workspace_id, post_id=None):
         # Ensure PlatformPost rows exist for every selected account before the
         # queue service writes per-platform scheduled_at values.
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review before any slot is
+        # written, as it does for Schedule / Publish Now below.
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         # "Next Available" always places the post in the queue's soonest open
         # slot. It deliberately ignores the Schedule-panel date/time: those
         # inputs are prefilled from the post's own scheduled_at/proposed time
@@ -1236,7 +1263,9 @@ def save_post(request, workspace_id, post_id=None):
                 for q in queues:
                     add_to_queue(post, q)
                 # Transition every child whose scheduled_at was filled in.
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1262,12 +1291,18 @@ def save_post(request, workspace_id, post_id=None):
         post.proposed_publish_at = None
         post.save()
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review first (see add_to_queue above).
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         try:
             # One transaction across every queue (see add_to_queue above).
             with transaction.atomic():
                 for q in queues:
                     add_to_queue(post, q, priority=True)
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1400,20 +1435,14 @@ def save_post(request, workspace_id, post_id=None):
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
     # Only ``approved`` children are reverted; anything else is a no-op.
-    content_changed = _orig_content is not None and _base_content_snapshot(post) != _orig_content
-    reverted_ids = {str(pp.id) for pp in _revert_approved_to_review(post)} if content_changed else set()
+    reverted = _revert_if_content_changed(post, _orig_content)
 
     # Move existing children to the requested target state (no-op for save_draft —
     # children that are already mid-workflow stay put). Children just reverted for
     # re-review are excluded so a same-save publish action can't drag them back
     # out of review.
     if pending_target:
-        if reverted_ids:
-            candidates = scoped_ids if scoped_ids is not None else [pp.id for pp in post.platform_posts.all()]
-            target_only = [pid for pid in candidates if str(pid) not in reverted_ids]
-        else:
-            target_only = scoped_ids
-        _transition_post_children(post, pending_target, only=target_only)
+        _transition_post_children(post, pending_target, only=_without_reverted(post, scoped_ids, reverted))
 
     # Save version
     _save_version(post, request.user)
