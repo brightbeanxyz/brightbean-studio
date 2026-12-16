@@ -2,8 +2,9 @@
 
 Mirrors the Facebook Reel selector: the composer renders a hidden
 ``instagram_panel_<id>`` marker for every selected Instagram account, and the
-``instagram_post_type_<id>`` select only when exactly one image or video is
-attached. Only a submit that carries the marker may change the stored hint.
+``instagram_post_type_<id>`` field (the Post / Reel | Story toggle) only when
+exactly one image or video is attached. Only a submit that carries the marker
+may change the stored hint.
 """
 
 from django.urls import reverse
@@ -108,7 +109,59 @@ class InstagramStorySettingsTests(AccountScopeTestsBase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "'instagram_post_type_' + accId")
         self.assertContains(response, "'instagram_panel_' + accId")
-        self.assertContains(response, '<option value="story">Story</option>', html=True)
+        self.assertContains(response, "@click=\"setInstagramPostType(accId, 'story')\"")
+
+    def _preview(self, post_type):
+        url = reverse("composer:preview", kwargs={"workspace_id": self.workspace.id})
+        account_id = str(self.instagram.id)
+        response = self.client.post(
+            url,
+            {
+                "caption": "Caption for the feed",
+                "first_comment": "First!",
+                "selected_accounts": account_id,
+                "_autosave_post_id": str(self.post.id),
+                f"instagram_post_type_{account_id}": post_type,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def test_preview_renders_a_story_for_one_image(self):
+        content = self._preview("story")
+
+        self.assertIn("Instagram Story", content)
+        self.assertIn("aspect-ratio: 9/16", content)
+        self.assertIn("test/story.jpg", content)
+        self.assertNotIn("Caption for the feed", content)
+        self.assertNotIn("View all comments", content)
+
+    def test_preview_renders_a_story_for_one_video(self):
+        self.post.media_attachments.all().delete()
+        self._attach(MediaAsset.MediaType.VIDEO, "story.mp4", post=self.post)
+
+        content = self._preview("story")
+
+        self.assertIn("Instagram Story", content)
+        self.assertIn("<video", content)
+        self.assertNotIn("Caption for the feed", content)
+
+    def test_preview_keeps_the_feed_post_when_feed_is_chosen(self):
+        content = self._preview("feed")
+
+        self.assertNotIn("Instagram Story", content)
+        self.assertIn("Caption for the feed", content)
+        self.assertIn("View all comments", content)
+
+    def test_preview_ignores_a_story_choice_for_two_images(self):
+        """Two attachments publish as a carousel, so they preview as one."""
+        image_2 = self._attach(MediaAsset.MediaType.IMAGE, "story-2.jpg")
+        PostMedia.objects.create(post=self.post, media_asset=image_2, position=1)
+
+        content = self._preview("story")
+
+        self.assertNotIn("Instagram Story", content)
+        self.assertIn("Caption for the feed", content)
 
 
 class InstagramLoginStorySettingsTests(InstagramStorySettingsTests):

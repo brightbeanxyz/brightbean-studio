@@ -1704,6 +1704,8 @@ def preview(request, workspace_id):
                     if len(effective_caption) > char_limit
                     else effective_caption,
                     "needs_title": field_config["needs_title"],
+                    "story_requested": account.platform in ("instagram", "instagram_login")
+                    and request.POST.get(f"instagram_post_type_{account.id}") == "story",
                 }
             )
 
@@ -1722,6 +1724,7 @@ def preview(request, workspace_id):
                     {
                         "url": asset.file.url if asset.file else "",
                         "is_video": asset.is_video,
+                        "media_type": asset.media_type,
                         "filename": asset.filename,
                     }
                 )
@@ -1738,9 +1741,17 @@ def preview(request, workspace_id):
                     {
                         "url": asset.file.url if asset.file else "",
                         "is_video": asset.is_video,
+                        "media_type": asset.media_type,
                         "filename": asset.filename,
                     }
                 )
+
+    # An Instagram Story takes exactly one image or video, as the save enforces;
+    # with anything else the choice is dropped and the post previews as a feed
+    # post or carousel.
+    one_visual = len(media_items) == 1 and media_items[0]["media_type"] in ("image", "video")
+    for p in previews:
+        p["is_story"] = p.pop("story_requested") and one_visual
 
     return render(
         request,
