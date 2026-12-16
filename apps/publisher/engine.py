@@ -66,7 +66,7 @@ def _resolve_publish_credentials(account):
 
     Combines org-level `PlatformCredential` (with `.env` dominant) with
     per-account federation metadata (Mastodon `instance_url` +
-    `MastodonAppRegistration`, Bluesky `pds_url`). Returns a plain dict
+    `MastodonAppRegistration`, Bluesky `pds_url`, Reddit `subreddit`). Returns a plain dict
     suitable for `get_provider(platform, credentials)`.
     """
     platform = account.platform
@@ -116,6 +116,12 @@ def _resolve_publish_credentials(account):
         # comment's ``username`` without a ``from`` object, and an unrecognised
         # own comment lands in the inbox as an inbound message from ourselves.
         credentials["account_handle"] = account.account_handle
+    elif platform == "reddit":
+        from providers.reddit import clean_subreddit_name, composio_user_id
+
+        # A Reddit account is one subreddit; its handle is "r/<name>".
+        credentials["subreddit"] = clean_subreddit_name(account.account_handle) or ""
+        credentials["composio_user_id"] = composio_user_id(account.workspace_id)
 
     return credentials
 

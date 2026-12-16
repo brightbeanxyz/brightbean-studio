@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import reddit_views, views
 
 app_name = "social_accounts"
 
@@ -30,6 +30,23 @@ urlpatterns = [
         "<uuid:workspace_id>/connect/devto/",
         views.connect_devto,
         name="connect_devto",
+    ),
+    path(
+        "<uuid:workspace_id>/connect/reddit/",
+        reddit_views.connect_reddit,
+        name="connect_reddit",
+    ),
+    path(
+        "<uuid:workspace_id>/connect/reddit/subreddits/",
+        reddit_views.select_subreddit,
+        name="select_subreddit",
+    ),
+    # Reddit is connected through Composio, which returns here rather than to
+    # the OAuth callback below. Listed first: the generic pattern would match.
+    path(
+        "callback/reddit/",
+        reddit_views.reddit_callback,
+        name="reddit_callback",
     ),
     # OAuth callback (not workspace-scoped - platform redirects here)
     path(

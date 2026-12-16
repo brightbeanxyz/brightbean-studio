@@ -327,6 +327,30 @@ class ResolvePublishCredentialsTest(SimpleTestCase):
 
         self.assertEqual(credentials["ig_user_id"], "17841400000000000")
 
+    @patch("apps.publisher.engine.resolve_platform_credentials", return_value={"composio_api_key": "ak"})
+    def test_reddit_credentials_name_the_subreddit_and_the_composio_user(self, _mock_resolve):
+        account = MagicMock()
+        account.platform = "reddit"
+        account.account_handle = "r/Acme"
+        account.workspace_id = "ws-1"
+        account.workspace.organization_id = "org-1"
+
+        credentials = _resolve_publish_credentials(account)
+
+        self.assertEqual(credentials["subreddit"], "Acme")
+        self.assertEqual(credentials["composio_user_id"], "brightbean-ws-1")
+        self.assertEqual(credentials["composio_api_key"], "ak")
+
+    @patch("apps.publisher.engine.resolve_platform_credentials", return_value={})
+    def test_reddit_handle_that_is_not_a_subreddit_is_not_passed_on(self, _mock_resolve):
+        account = MagicMock()
+        account.platform = "reddit"
+        account.account_handle = "../../api/v1/me"
+        account.workspace_id = "ws-1"
+        account.workspace.organization_id = "org-1"
+
+        self.assertEqual(_resolve_publish_credentials(account)["subreddit"], "")
+
     @patch("apps.common.validators.is_safe_url", return_value=True)
     @patch("apps.publisher.engine.resolve_platform_credentials", return_value={})
     def test_bluesky_safe_pds_url_is_injected(self, _mock_resolve, _mock_is_safe_url):

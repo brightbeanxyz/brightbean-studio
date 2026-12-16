@@ -601,6 +601,13 @@ PLATFORM_CREDENTIALS_FROM_ENV = {
     # DEV.to - per-account API key (no OAuth). The key is supplied by the user
     # at connect time, so no app-level credentials apply (same as Bluesky).
     "devto": {},
+    # Reddit - reached through Composio's managed Reddit OAuth app, because
+    # Reddit no longer hands out API apps of its own. See the README "Reddit"
+    # section and providers/reddit.py.
+    "reddit": {
+        "composio_api_key": env("PLATFORM_REDDIT_COMPOSIO_API_KEY", default=""),
+        "composio_auth_config_id": env("PLATFORM_REDDIT_COMPOSIO_AUTH_CONFIG_ID", default=""),
+    },
 }
 
 # Publishing engine
@@ -644,7 +651,13 @@ PUBLISHER_MAX_CONCURRENT_PLATFORM_PUBLISHES = env.int("PUBLISHER_MAX_CONCURRENT_
 # sidesteps apps.common.background.register_recurring_task, which SKIPS an
 # already-registered task, so editing an interval constant would change nothing
 # on a deployment that has run before.)
-INBOX_PLATFORM_MIN_POLL_SECONDS = {"youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800)}
+INBOX_PLATFORM_MIN_POLL_SECONDS = {
+    "youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800),
+    # Every Reddit request goes through Composio and counts against that
+    # plan's monthly calls: one or two per subreddit per poll, so a 15-minute
+    # floor is about 3,000-6,000 a month for each connected subreddit.
+    "reddit": env.int("INBOX_REDDIT_MIN_POLL_SECONDS", default=900),
+}
 
 # How often an account's entire comment history is walked. The routine poll
 # stops early to protect the budget, which means a reply to a thread older than
