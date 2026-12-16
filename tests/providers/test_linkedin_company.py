@@ -231,18 +231,71 @@ class TestCompanyPageComments:
         # The author lookup still reads the post, not the comment.
         assert mock_request.call_args_list[0].args[1] == f"https://api.linkedin.com/rest/posts/{POST_PATH}"
 
+    @pytest.mark.parametrize(
+        "comment",
+        [
+            {"commentUrn": "urn:li:comment:(urn:li:activity:999,7400000000000000001)"},
+            {"$URN": "urn:li:comment:(urn:li:activity:999,7400000000000000001)"},
+            {"object": "urn:li:activity:999", "id": "7400000000000000001"},
+        ],
+    )
     @patch.object(LinkedInCompanyProvider, "_request")
-    def test_a_reply_to_a_bare_comment_id_falls_back_to_the_post_edge(self, mock_request):
+    def test_a_reply_to_a_bare_comment_id_resolves_its_urn_and_nests_under_it(self, mock_request, comment):
+        """A bare id is not a valid parentComment, and the post's edge would not thread the reply.
+
+        The URN is keyed on the comment's thread (an activity), not the share
+        the inbox stores, so it is read from LinkedIn rather than built.
+        """
+        parent = "urn:li:comment:(urn:li:activity:999,7400000000000000001)"
         mock_request.side_effect = [
             _make_response({"author": PAGE_URN}),
-            _comment_response("urn:li:comment:(x,2)"),
+            _make_response(comment),
+            _comment_response("urn:li:comment:(urn:li:activity:999,2)"),
         ]
 
         LinkedInCompanyProvider().reply_to_message(
             "token-xyz", "7400000000000000001", "Thanks!", extra={"post_urn": POST_URN}
         )
 
-        assert mock_request.call_args.args[1] == f"https://api.linkedin.com/v2/socialActions/{POST_PATH}/comments"
+        lookup = mock_request.call_args_list[1]
+        assert lookup.args == (
+            "GET",
+            f"https://api.linkedin.com/v2/socialActions/{POST_PATH}/comments/7400000000000000001",
+        )
+        assert mock_request.call_args.args[1] == (
+            f"https://api.linkedin.com/v2/socialActions/{quote(parent, safe='')}/comments"
+        )
+        assert mock_request.call_args.kwargs["json"]["parentComment"] == parent
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_bare_comment_id_without_a_resolvable_urn_is_not_sent(self, mock_request):
+        mock_request.side_effect = [_make_response({"author": PAGE_URN}), _make_response({})]
+
+        with pytest.raises(APIError) as excinfo:
+            LinkedInCompanyProvider().reply_to_message(
+                "token-xyz", "7400000000000000001", "Thanks!", extra={"post_urn": POST_URN}
+            )
+
+        assert mock_request.call_count == 2
+        assert excinfo.value.retryable is False
+
+    @patch.object(LinkedInCompanyProvider, "get_profile")
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_reply_on_the_members_own_post_is_sent_as_the_member(self, mock_request, mock_profile):
+        """A Company connection's poll can import the member's posts; refusing their replies broke them."""
+        mock_profile.return_value = MagicMock(platform_id="abc")
+        parent = f"urn:li:comment:({POST_URN},7400000000000000001)"
+        mock_request.side_effect = [
+            _make_response({"author": "urn:li:person:abc"}),
+            _comment_response(f"urn:li:comment:({POST_URN},2)"),
+        ]
+
+        LinkedInCompanyProvider().reply_to_message("token-xyz", parent, "Thanks!", extra={"post_urn": POST_URN})
+
+        reply = mock_request.call_args
+        assert reply.args[:2] == ("POST", f"https://api.linkedin.com/rest/socialActions/{POST_PATH}/comments")
+        assert reply.kwargs["json"]["actor"] == "urn:li:person:abc"
+        assert reply.kwargs["json"]["parentComment"] == parent
 
     @patch.object(LinkedInCompanyProvider, "_request")
     def test_a_reply_without_its_post_is_refused(self, mock_request):
