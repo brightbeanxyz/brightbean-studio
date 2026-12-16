@@ -883,3 +883,27 @@ class VersionDiffOverrideTests(PlatformMediaTestBase):
         body = response.content.decode()
         assert "Instagram Media Changes" in body
         assert "Target platforms have been modified" not in body
+
+
+class OwnMediaComposerStateTests(PlatformMediaTestBase):
+    """The composer's per-account helpers judge Story and cover frames on the
+    media the account publishes, as the publisher does."""
+
+    def test_picked_media_carries_its_type_for_the_story_toggle(self):
+        self._asset("loop.gif", media_type=MediaAsset.MediaType.GIF)
+        response = self.client.get(
+            reverse("composer:override_media_picker", kwargs={"workspace_id": self.workspace.id})
+        )
+        assert "media_type: 'gif'" in response.content.decode()
+
+    def test_frame_picker_uses_the_accounts_first_own_video(self):
+        response = self.client.get(
+            reverse("composer:compose_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+        )
+        body = response.content.decode()
+        assert "return this.accOwnMedia(accId).find(m => m.is_video) || null;" in body
+        picker = body[body.index("openFramePicker(accId, mode = 'upload') {") :][:700]
+        assert "const ownVideo = hasOwn ? this.accOwnVideo(accId) : null;" in picker
+        assert "const attached = hasOwn ? null : document.querySelector('#media-list video');" in picker
+        story = body[body.index("accSingleMedia(accId) {") :][:300]
+        assert "(own[0].media_type || 'image') === 'image'" in story

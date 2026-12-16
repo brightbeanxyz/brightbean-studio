@@ -15,6 +15,7 @@ the per-account override list; nothing is attached to the post server-side.
              url: '{% if asset.file %}{{ asset.file.url|escapejs }}{% endif %}',
              thumb_url: '{% if asset.thumbnail %}{{ asset.thumbnail.url|escapejs }}{% elif asset.file and not asset.is_video %}{{ asset.file.url|escapejs }}{% endif %}',
              is_video: {% if asset.is_video %}true{% else %}false{% endif %},
+             media_type: '{{ asset.media_type }}',
              filename: '{{ asset.filename|escapejs }}',
              width: {{ asset.width|default:0 }},
              height: {{ asset.height|default:0 }},

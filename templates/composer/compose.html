@@ -2549,9 +2549,11 @@ function composerApp() {
         accOwnMedia(accId) {
             return this.overrides[accId] ? (this.overrideMedia[accId] || []) : [];
         },
+        // One image or video, the only media a Story takes (not a lone GIF).
         accSingleMedia(accId) {
             const own = this.accOwnMedia(accId);
-            return own.length ? own.length === 1 : this.hasSingleMediaAttached;
+            if (!own.length) return this.hasSingleMediaAttached;
+            return own.length === 1 && (own[0].is_video || (own[0].media_type || 'image') === 'image');
         },
         accSingleVideo(accId) {
             const own = this.accOwnMedia(accId);
@@ -2561,10 +2563,14 @@ function composerApp() {
             const own = this.accOwnMedia(accId);
             return own.length ? own.some(m => m.is_video) : this.hasVideoAttached;
         },
-        // Asset id of the lone video a cover offset for this account points into.
+        // The video this account's own media publishes, as the publisher picks
+        // it: the first video in the list. Null when its own media has none.
+        accOwnVideo(accId) {
+            return this.accOwnMedia(accId).find(m => m.is_video) || null;
+        },
+        // Asset id of the video a cover offset for this account points into.
         accLoneVideoId(accId) {
-            const own = this.accOwnMedia(accId);
-            if (own.length) return own.length === 1 && own[0].is_video ? own[0].id : null;
+            if (this.accOwnMedia(accId).length) return this.accOwnVideo(accId)?.id || null;
             return this.postLoneVideoId;
         },
         // A cover is a millisecond offset into one particular video. Removing
@@ -3104,10 +3110,11 @@ function composerApp() {
         },
 
         openFramePicker(accId, mode = 'upload') {
-            // An account publishing its own lone video picks frames from that.
-            const own = accId ? this.accOwnMedia(accId) : [];
-            const ownVideo = own.length === 1 && own[0].is_video ? own[0] : null;
-            const attached = ownVideo ? null : document.querySelector('#media-list video');
+            // An account with its own media picks frames from the video it
+            // publishes (its first), never from the post's shared media.
+            const hasOwn = accId ? this.accOwnMedia(accId).length > 0 : false;
+            const ownVideo = hasOwn ? this.accOwnVideo(accId) : null;
+            const attached = hasOwn ? null : document.querySelector('#media-list video');
             if (!ownVideo && !attached) return;
             // Prefer the same-origin stream: S3/R2 signed URLs are cross-origin
             // and (without bucket CORS) would taint the capture canvas.
