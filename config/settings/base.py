@@ -644,7 +644,15 @@ PUBLISHER_MAX_CONCURRENT_PLATFORM_PUBLISHES = env.int("PUBLISHER_MAX_CONCURRENT_
 # sidesteps apps.common.background.register_recurring_task, which SKIPS an
 # already-registered task, so editing an interval constant would change nothing
 # on a deployment that has run before.)
-INBOX_PLATFORM_MIN_POLL_SECONDS = {"youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800)}
+#
+# A LinkedIn Company Page poll lists the Page's 20 latest posts and then pages
+# through each one's comments: 21+ requests, against per-app daily limits that
+# LinkedIn does not publish and that are low on the Development tier. Every 5
+# minutes that is 6,000+ requests a day per Page; every 15, about 2,000.
+INBOX_PLATFORM_MIN_POLL_SECONDS = {
+    "youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800),
+    "linkedin_company": env.int("INBOX_LINKEDIN_COMPANY_MIN_POLL_SECONDS", default=900),
+}
 
 # How often an account's entire comment history is walked. The routine poll
 # stops early to protect the budget, which means a reply to a thread older than

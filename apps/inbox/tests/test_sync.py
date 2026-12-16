@@ -578,6 +578,29 @@ def test_youtube_is_polled_once_past_its_platform_floor(workspace):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(("minutes_ago", "polled"), [(10, False), (20, True)])
+def test_linkedin_company_page_has_its_own_platform_floor(workspace, minutes_ago, polled):
+    """A Page poll costs 21+ LinkedIn requests; the 5-minute cycle would spend 6,000+ a day."""
+    SocialAccount.objects.create(
+        workspace=workspace,
+        platform="linkedin_company",
+        account_platform_id="98765",
+        account_name="LinkedIn Page Floor Test",
+        oauth_access_token="li-token",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+        inbox_last_polled_at=timezone.now() - timedelta(minutes=minutes_ago),
+    )
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.return_value = []
+
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        InboxSyncEngine().sync_all()
+
+    assert provider.get_messages.called is polled
+
+
+@pytest.mark.django_db
 def test_a_platform_without_a_floor_keeps_the_five_minute_cadence(connected_account):
     """The floor is YouTube's problem, not everyone's."""
     connected_account.inbox_last_polled_at = timezone.now() - timedelta(minutes=5)
