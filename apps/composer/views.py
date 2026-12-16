@@ -316,8 +316,10 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
         # This account's own media (e.g. a 4:5 image for Instagram while
         # Facebook keeps the post's 1:1). Stored only as ids the workspace may
         # use; an empty choice clears it so the account uses the post's media.
+        # A published or publishing row keeps the media it actually sent, so
+        # reopening or cloning the post shows that rather than a later edit.
         override_assets = _posted_media_override(request, acc_id, workspace)
-        if override_assets is not None:
+        if override_assets is not None and pp.status not in PlatformPost.PROTECTED_STATUSES:
             pp.platform_specific_media = [str(asset.id) for asset in override_assets] or None
 
         # Per-platform extras

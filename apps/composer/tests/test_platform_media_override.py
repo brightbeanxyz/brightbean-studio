@@ -181,6 +181,29 @@ class ComposerSaveTests(PlatformMediaTestBase):
         self.ig_pp.refresh_from_db()
         assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
 
+    def test_published_sibling_keeps_the_media_it_sent(self):
+        """A save while one channel is already published must not rewrite that
+        channel's override; the still-editable sibling saves as usual."""
+        self.fb_pp.platform_specific_media = [str(self.square.id)]
+        self.fb_pp.status = PlatformPost.Status.PUBLISHED
+        self.fb_pp.save()
+        response = self.client.post(
+            self.save_url,
+            self._payload(
+                **{
+                    f"override_media_panel_{self.facebook.id}": "1",
+                    f"override_media_{self.facebook.id}": str(self.portrait.id),
+                    f"override_media_panel_{self.instagram.id}": "1",
+                    f"override_media_{self.instagram.id}": str(self.portrait.id),
+                }
+            ),
+        )
+        assert response.status_code in (200, 302), response.content[:300]
+        self.fb_pp.refresh_from_db()
+        self.ig_pp.refresh_from_db()
+        assert self.fb_pp.platform_specific_media == [str(self.square.id)]
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
     def test_reopened_post_carries_its_saved_overrides(self):
         """Regression: the composer used to open every override panel empty, so
         saving a reopened post silently erased its per-platform caption."""
