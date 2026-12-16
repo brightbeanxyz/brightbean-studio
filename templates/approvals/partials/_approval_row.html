@@ -12,8 +12,8 @@ can_approve, display_timezone, and the parent Alpine scope (selectedPosts, diffO
                class="mt-1.5 w-4 h-4 rounded border-stone-300 cursor-pointer flex-shrink-0" style="accent-color: var(--primary);">
         {% endif %}
 
-        {# media thumbnail: the post's first attachment, else a channel's own media #}
-        {% with lead=post.lead_media_asset|default:post.media_attachments.all.0.media_asset %}
+        {# media thumbnail: the post's first attachment, else a channel's own media (set by annotate_channel_media) #}
+        {% with lead=post.lead_media_asset %}
         {% if lead.thumbnail %}
         <img src="{{ lead.thumbnail.url }}" alt="" class="w-12 h-12 rounded-lg object-cover flex-shrink-0">
         {% elif lead.file and lead.media_type == 'image' %}
