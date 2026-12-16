@@ -353,19 +353,40 @@ def _check_post_references(asset):
 
     Returns a list of post descriptions if referenced, empty list otherwise.
     """
-    from apps.composer.models import PostMedia
+    from apps.composer.models import PlatformPost, PostMedia
 
+    in_flight = ("scheduled", "publishing")
     # Status now lives on PlatformPost — a Post is "in flight" if any of its
     # children are scheduled or publishing.
     scheduled_refs = (
         PostMedia.objects.filter(
             media_asset=asset,
-            post__platform_posts__status__in=("scheduled", "publishing"),
+            post__platform_posts__status__in=in_flight,
         )
         .select_related("post")
         .distinct()
     )
-    return [{"id": str(ref.post_id), "caption": (ref.post.caption or "")[:80]} for ref in scheduled_refs]
+    posts = {ref.post_id: ref.post for ref in scheduled_refs}
+
+    # A platform can publish its own media instead of the post's
+    # (``platform_specific_media``); deleting one of those would leave the row
+    # to publish the post's media in its place. Few rows carry an override, and
+    # the JSON list is matched in Python so this also runs on SQLite.
+    asset_id = str(asset.id)
+    own_media_rows = (
+        PlatformPost.objects.filter(
+            status__in=in_flight,
+            post__workspace__organization_id=asset.organization_id,
+        )
+        .exclude(platform_specific_media=None)
+        .select_related("post")
+        .only("platform_specific_media", "post__id", "post__caption")
+    )
+    for pp in own_media_rows:
+        if asset_id in pp.media_override_ids:
+            posts.setdefault(pp.post_id, pp.post)
+
+    return [{"id": str(post_id), "caption": (post.caption or "")[:80]} for post_id, post in posts.items()]
 
 
 class ImageTooLargeError(Exception):
