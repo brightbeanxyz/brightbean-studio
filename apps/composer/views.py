@@ -359,55 +359,68 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                     extra["video_cover_timestamp_ms"] = cover_ms_val
             pp.platform_extra = extra
 
-        elif account.platform in ("instagram", "instagram_login") and f"instagram_panel_{acc_id}" in request.POST:
-            # Gated on the panel's hidden marker, like Facebook's: only a form
-            # that rendered these controls may change what they control, so a
-            # non-composer save never wipes the Story choice, the disclosure,
-            # the cover or the collaborators.
-            extra = {**(pp.platform_extra or {})}
-            # Meta requires the AI disclosure for realistic AI-made video or
-            # audio. Store it only when on: off is Instagram's default.
-            if request.POST.get(f"instagram_is_ai_generated_{acc_id}") == "true":
-                extra["is_ai_generated"] = True
-            else:
-                extra.pop("is_ai_generated", None)
-            # The cover only means something for a lone video (a Reel). It is
-            # cleared otherwise, so swapping the video can't leave a stale
-            # offset pointing into a different clip. Parsed with int() for the
-            # same reason as TikTok's: isdigit() accepts digits int() rejects.
-            media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
-            # Story: same contract as the Facebook Reel selector. Recorded only
-            # while exactly one image or video is attached; otherwise (feed, or a
-            # stale choice after the media changed) a Story hint is cleared, so
-            # the post resolves from its media as a feed post, Reel or carousel.
-            # The composer only offers Story, so it leaves any other hint (a
-            # "reel" set through the API) alone.
-            instagram_post_type = request.POST.get(f"instagram_post_type_{acc_id}", "").strip()
-            has_exactly_one_visual = len(media_types) == 1 and media_types[0] in ("image", "video")
-            if instagram_post_type == "story" and has_exactly_one_visual:
-                extra["post_type"] = "story"
-            elif extra.get("post_type") == "story":
-                extra.pop("post_type")
-            cover_ms = request.POST.get(f"instagram_video_cover_timestamp_ms_{acc_id}", "").strip()
-            try:
-                cover_ms_val = int(cover_ms) if cover_ms else -1
-            except ValueError:
-                cover_ms_val = -1
-            if media_types == ["video"] and cover_ms_val >= 0:
-                extra["video_cover_timestamp_ms"] = cover_ms_val
-            else:
-                extra.pop("video_cover_timestamp_ms", None)
-            # save_post has already refused a list Instagram would reject (see
-            # _validate_instagram_collaborators); the check here only keeps
-            # such a list from ever being stored.
-            collaborators = clean_collaborators(request.POST.get(f"instagram_collaborators_{acc_id}", ""))
-            if not collaborators:
-                extra.pop("collaborators", None)
-            elif collaborators_error(collaborators) is None:
-                extra["collaborators"] = collaborators
-            pp.platform_extra = extra
+        elif account.platform in ("instagram", "instagram_login"):
+            _apply_instagram_settings(request, post, pp)
 
         pp.save()
+
+
+def _apply_instagram_settings(request, post, pp):
+    """Copy the composer's Instagram controls for ``pp`` into its platform_extra.
+
+    Shared by the save and the autosave, so an autosave stores exactly what a
+    save would. Leaves saving ``pp`` to the caller.
+
+    Gated on the panel's hidden marker, like Facebook's: only a form that
+    rendered these controls may change what they control, so a non-composer
+    save never wipes the Story choice, the disclosure, the cover or the
+    collaborators.
+    """
+    acc_id = pp.social_account_id
+    if f"instagram_panel_{acc_id}" not in request.POST:
+        return
+    extra = {**(pp.platform_extra or {})}
+    # Meta requires the AI disclosure for realistic AI-made video or
+    # audio. Store it only when on: off is Instagram's default.
+    if request.POST.get(f"instagram_is_ai_generated_{acc_id}") == "true":
+        extra["is_ai_generated"] = True
+    else:
+        extra.pop("is_ai_generated", None)
+    # The cover only means something for a lone video (a Reel). It is
+    # cleared otherwise, so swapping the video can't leave a stale
+    # offset pointing into a different clip. Parsed with int() for the
+    # same reason as TikTok's: isdigit() accepts digits int() rejects.
+    media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
+    # Story: same contract as the Facebook Reel selector. Recorded only
+    # while exactly one image or video is attached; otherwise (feed, or a
+    # stale choice after the media changed) a Story hint is cleared, so
+    # the post resolves from its media as a feed post, Reel or carousel.
+    # The composer only offers Story, so it leaves any other hint (a
+    # "reel" set through the API) alone.
+    instagram_post_type = request.POST.get(f"instagram_post_type_{acc_id}", "").strip()
+    has_exactly_one_visual = len(media_types) == 1 and media_types[0] in ("image", "video")
+    if instagram_post_type == "story" and has_exactly_one_visual:
+        extra["post_type"] = "story"
+    elif extra.get("post_type") == "story":
+        extra.pop("post_type")
+    cover_ms = request.POST.get(f"instagram_video_cover_timestamp_ms_{acc_id}", "").strip()
+    try:
+        cover_ms_val = int(cover_ms) if cover_ms else -1
+    except ValueError:
+        cover_ms_val = -1
+    if media_types == ["video"] and cover_ms_val >= 0:
+        extra["video_cover_timestamp_ms"] = cover_ms_val
+    else:
+        extra.pop("video_cover_timestamp_ms", None)
+    # save_post has already refused a list Instagram would reject (see
+    # _validate_instagram_collaborators); the check here keeps such a list
+    # from ever being stored, which is all the autosave gets.
+    collaborators = clean_collaborators(request.POST.get(f"instagram_collaborators_{acc_id}", ""))
+    if not collaborators:
+        extra.pop("collaborators", None)
+    elif collaborators_error(collaborators) is None:
+        extra["collaborators"] = collaborators
+    pp.platform_extra = extra
 
 
 def _validate_instagram_collaborators(request, workspace):
@@ -1679,6 +1692,20 @@ def autosave(request, workspace_id, post_id=None):
             post=post,
             social_account_id=acc_id,
         )
+
+    # Instagram's settings go through the save's own rules here too: they decide
+    # whether the post goes out as a Story at all, so an autosave that said
+    # "Saved" while dropping them could publish a different format than shown.
+    # Published or publishing rows are history and stay as they went out.
+    instagram_rows = post.platform_posts.filter(
+        social_account_id__in=selected_ids,
+        social_account__platform__in=("instagram", "instagram_login"),
+    ).exclude(status__in=PlatformPost.PROTECTED_STATUSES)
+    for pp in instagram_rows:
+        before = pp.platform_extra
+        _apply_instagram_settings(request, post, pp)
+        if pp.platform_extra != before:
+            pp.save(update_fields=["platform_extra", "updated_at"])
 
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.
