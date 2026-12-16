@@ -9,6 +9,12 @@ The business's own messages are never stored as InboxMessage (echoes and
 own-sender messages are dropped at ingestion); our replies are InboxReply rows
 on one of the customer's messages, so they belong to the customer's thread.
 
+Rows without a usable handle stand alone: a blank handle, and the Page's own
+id on outbound messages Facebook polling imported before it skipped them.
+Grouping those would merge every customer the Page answered into one thread.
+``dm_peer_id`` and ``groupable_dm_q`` are the one definition of the key, used
+by the feed, its counts, the detail panel and every update to a conversation.
+
 Comments, mentions and reviews stay one row per message.
 """
 
@@ -16,16 +22,38 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 
 from .models import InboxMessage, InboxReply, InternalNote
-from .reply_policy import recipient_id
 
 DM = InboxMessage.MessageType.DM
 
 # A pause longer than this starts a new group of chat bubbles (with its own
 # timestamp) even when the same side keeps writing.
 DM_GROUP_GAP = timedelta(minutes=15)
+
+
+def groupable_dm_q() -> Q:
+    """DM rows that belong to a conversation keyed by their ``sender_handle``."""
+    return (
+        Q(message_type=DM)
+        & ~Q(sender_handle="")
+        & ~Q(sender_handle=F("social_account__account_platform_id"))
+        & ~Q(sender_handle=F("social_account__webhook_target_id"))
+    )
+
+
+def dm_peer_id(message: InboxMessage) -> str:
+    """The customer id ``message``'s conversation is keyed on, or "" if it stands alone.
+
+    The Python twin of ``groupable_dm_q``.
+    """
+    if message.message_type != DM or not message.sender_handle:
+        return ""
+    account = message.social_account
+    if message.sender_handle in {account.account_platform_id, account.webhook_target_id}:
+        return ""
+    return message.sender_handle
 
 
 def collapse_dm_conversations(qs):
@@ -41,7 +69,7 @@ def collapse_dm_conversations(qs):
         social_account_id=OuterRef("social_account_id"),
         sender_handle=OuterRef("sender_handle"),
     ).filter(Q(received_at__gt=OuterRef("received_at")) | Q(received_at=OuterRef("received_at"), pk__gt=OuterRef("pk")))
-    return qs.filter(~Q(message_type=DM) | Q(sender_handle="") | ~Exists(newer_in_conversation))
+    return qs.filter(~groupable_dm_q() | ~Exists(newer_in_conversation))
 
 
 def annotate_dm_conversations(messages, workspace) -> list:
@@ -51,7 +79,8 @@ def annotate_dm_conversations(messages, workspace) -> list:
     conversation, whatever the feed filters, matching the detail panel.
     """
     messages = list(messages)
-    keys = {(m.social_account_id, m.sender_handle) for m in messages if m.message_type == DM and m.sender_handle}
+    peers = {m.pk: dm_peer_id(m) for m in messages}
+    keys = {(m.social_account_id, peers[m.pk]) for m in messages if peers[m.pk]}
     stats = {}
     if keys:
         rows = (
@@ -67,7 +96,7 @@ def annotate_dm_conversations(messages, workspace) -> list:
         )
         stats = {(account_id, handle): (total, unread) for account_id, handle, total, unread in rows}
     for message in messages:
-        key = (message.social_account_id, message.sender_handle) if message.message_type == DM else None
+        key = (message.social_account_id, peers[message.pk]) if peers[message.pk] else None
         total, unread = stats.get(key, (1, 0))
         message.dm_thread_count = total
         message.dm_unread_count = unread
@@ -79,38 +108,25 @@ def annotate_dm_conversations(messages, workspace) -> list:
 def dm_conversation_filter(selected) -> Q:
     """Rows of ``selected`` plus every DM in the same conversation as one of them."""
     condition = Q(pk__in=list(selected.values_list("pk", flat=True)))
-    pairs = selected.filter(message_type=DM).exclude(sender_handle="").values_list("social_account_id", "sender_handle")
+    pairs = selected.filter(groupable_dm_q()).values_list("social_account_id", "sender_handle")
     for account_id, handle in pairs.distinct():
         condition |= Q(message_type=DM, social_account_id=account_id, sender_handle=handle)
     return condition
 
 
 def dm_thread_queryset(message: InboxMessage):
-    """All inbound DMs in the same conversation as ``message``.
-
-    Matches the customer the same way the reply-window check does, so legacy
-    rows whose id only lives in ``extra`` still join their conversation.
-    """
-    peer = str(recipient_id(message) or "").strip()
-    if message.message_type != DM or not peer:
-        return InboxMessage.objects.filter(pk=message.pk)
-    return (
-        InboxMessage.objects.filter(
+    """All inbound DMs in the same conversation as ``message``, oldest first."""
+    peer = dm_peer_id(message)
+    if peer:
+        qs = InboxMessage.objects.filter(
             workspace_id=message.workspace_id,
             social_account_id=message.social_account_id,
             message_type=DM,
+            sender_handle=peer,
         )
-        .filter(
-            Q(pk=message.pk)
-            | Q(sender_handle=peer)
-            | Q(extra__recipient_id=peer)
-            | Q(extra__sender_id=peer)
-            | Q(extra__sender__id=peer)
-            | Q(extra__from__id=peer)
-        )
-        .select_related("social_account", "assigned_to")
-        .order_by("received_at", "created_at")
-    )
+    else:
+        qs = InboxMessage.objects.filter(pk=message.pk)
+    return qs.select_related("social_account", "assigned_to").order_by("received_at", "created_at")
 
 
 def build_dm_conversation_thread(message: InboxMessage):

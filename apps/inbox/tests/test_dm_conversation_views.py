@@ -202,7 +202,9 @@ def test_unread_counts_come_from_one_query_for_the_whole_page(
         for i in range(3)
     ]
     InboxMessage.objects.bulk_create(rows)
-    page = list(collapse_dm_conversations(InboxMessage.objects.for_workspace(inbox_workspace.id)))
+    # As the feed queries it: the peer key needs the account's own ids.
+    feed_qs = InboxMessage.objects.for_workspace(inbox_workspace.id).select_related("social_account")
+    page = list(collapse_dm_conversations(feed_qs))
     assert len(page) == 5
 
     with django_assert_num_queries(1):
@@ -302,3 +304,36 @@ def test_conversation_renders_items_without_an_author(logged_in, inbox_workspace
     html = response.content.decode()
     assert "orphan reply" in html and "orphan draft" in html and "orphan note" in html
     assert "Internal note · Team" in html
+
+
+@pytest.mark.django_db
+def test_page_authored_legacy_rows_stay_out_of_customer_conversations(logged_in, inbox_workspace, inbox_account):
+    """Facebook polling once imported the Page's own messages with its id as the handle."""
+    page_id = inbox_account.account_platform_id
+    legacy = [
+        _dm(inbox_account, page_id, f"page-{i}", minutes_ago=i, extra={"conversation_id": f"c-{i}"}) for i in range(2)
+    ]
+    blank = _dm(inbox_account, "", "blank", minutes_ago=3, extra={"sender_id": "psid-1"})
+    customer = _dm(inbox_account, "psid-1", "cust", minutes_ago=4)
+    InboxMessage.objects.bulk_create([*legacy, blank, customer])
+
+    html = _feed(logged_in, inbox_workspace)
+
+    # Every one of them is its own row; nothing is counted into another.
+    for mid in ("page-0", "page-1", "blank", "cust"):
+        assert f"body {mid}" in html
+    assert "msgs" not in html
+
+    panel = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{legacy[0].id}/", HTTP_HX_REQUEST="true")
+    assert "body page-1" not in panel.content.decode()
+    panel = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{customer.id}/", HTTP_HX_REQUEST="true")
+    assert "body blank" not in panel.content.decode()
+
+    logged_in.post(
+        f"/workspace/{inbox_workspace.id}/inbox/bulk-action/",
+        {"message_ids": str(legacy[0].id), "action": "resolve"},
+        HTTP_HX_REQUEST="true",
+    )
+    resolved = set(InboxMessage.objects.filter(status="resolved").values_list("platform_message_id", flat=True))
+    assert resolved == {"page-0"}
+
