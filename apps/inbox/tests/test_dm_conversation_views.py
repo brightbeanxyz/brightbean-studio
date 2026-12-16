@@ -337,3 +337,18 @@ def test_page_authored_legacy_rows_stay_out_of_customer_conversations(logged_in,
     resolved = set(InboxMessage.objects.filter(status="resolved").values_list("platform_message_id", flat=True))
     assert resolved == {"page-0"}
 
+
+@pytest.mark.django_db
+def test_feed_and_panel_pick_the_same_message_on_a_timestamp_tie(logged_in, inbox_workspace, inbox_account):
+    at = timezone.now()
+    rows = [_dm(inbox_account, "psid-1", f"tie-{i}", minutes_ago=0) for i in range(4)]
+    for row in rows:
+        row.received_at = at
+    InboxMessage.objects.bulk_create(rows)
+    newest = max(rows, key=lambda m: m.pk)
+
+    html = _feed(logged_in, inbox_workspace)
+    assert f'id="msg-{newest.id}"' in html
+
+    panel = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{rows[0].id}/", HTTP_HX_REQUEST="true")
+    assert f"/inbox/{newest.id}/reply/" in panel.content.decode()

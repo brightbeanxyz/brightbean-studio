@@ -115,7 +115,11 @@ def dm_conversation_filter(selected) -> Q:
 
 
 def dm_thread_queryset(message: InboxMessage):
-    """All inbound DMs in the same conversation as ``message``, oldest first."""
+    """All inbound DMs in the same conversation as ``message``, oldest first.
+
+    Ordered like ``collapse_dm_conversations`` picks the newest (``received_at``,
+    then pk), so the last row here is the one the feed shows.
+    """
     peer = dm_peer_id(message)
     if peer:
         qs = InboxMessage.objects.filter(
@@ -126,7 +130,7 @@ def dm_thread_queryset(message: InboxMessage):
         )
     else:
         qs = InboxMessage.objects.filter(pk=message.pk)
-    return qs.select_related("social_account", "assigned_to").order_by("received_at", "created_at")
+    return qs.select_related("social_account", "assigned_to").order_by("received_at", "pk")
 
 
 def build_dm_conversation_thread(message: InboxMessage):
