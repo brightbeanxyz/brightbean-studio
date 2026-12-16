@@ -766,3 +766,17 @@ class AutosaveOverrideTests(PlatformMediaTestBase):
         assert self.ig_pp.platform_specific_media is None
         assert self.fb_pp.platform_specific_media is None
         assert self.fb_pp.status == PlatformPost.Status.APPROVED
+
+
+class OverrideUploadGuardTests(PlatformMediaTestBase):
+    def test_composer_form_holds_its_save_while_override_media_uploads(self):
+        """The form only carries finished override uploads, so its own save request
+        is cancelled (htmx:before-request) while one is still in flight."""
+        response = self.client.get(
+            reverse("composer:compose_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+        )
+        body = response.content.decode()
+        assert '@htmx:before-request="guardOverrideUploads($event)"' in body
+        guard = body[body.index("guardOverrideUploads(event) {") :][:600]
+        assert "Object.values(this.overrideMediaUploading).some(Boolean)" in guard
+        assert "event.preventDefault()" in guard

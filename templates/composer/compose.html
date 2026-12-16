@@ -313,6 +313,7 @@
         <form id="composer-form"
               hx-post="{% if post %}{% url 'composer:save_post_edit' workspace_id=workspace.id post_id=post.id %}{% else %}{% url 'composer:save_post' workspace_id=workspace.id %}{% endif %}"
               hx-swap="none"
+              @htmx:before-request="guardOverrideUploads($event)"
               @htmx:after-request="onFormSaved($event)"
               {# onFormSaved renders every failure inline, JSON or not, so the global toast would duplicate it. Element-scoped: nested controls (Clone, template picker) keep theirs. #}
               data-no-error-toast
@@ -2486,7 +2487,8 @@ function composerApp() {
             }
             if (!usable.length) return;
             const csrf = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
-            this.overrideMediaUploading[accId] = true;
+            // A count, so a second batch dropped mid-upload keeps the flag up until both finish.
+            this.overrideMediaUploading[accId] = (this.overrideMediaUploading[accId] || 0) + 1;
             try {
                 // One at a time, so the override keeps the order they were picked in.
                 for (const file of usable) {
@@ -2506,8 +2508,19 @@ function composerApp() {
                     this._addOverrideMedia(accId, data);
                 }
             } finally {
-                this.overrideMediaUploading[accId] = false;
+                this.overrideMediaUploading[accId] = Math.max(0, (this.overrideMediaUploading[accId] || 1) - 1);
             }
+        },
+
+        // Holds the composer's own save while a platform's media is still
+        // uploading: the form only carries finished uploads, so saving now
+        // would commit the post's media or part of a carousel in their place.
+        guardOverrideUploads(event) {
+            if (event.detail.elt !== event.currentTarget) return;
+            if (!Object.values(this.overrideMediaUploading).some(Boolean)) return;
+            event.preventDefault();
+            this.formError = 'Platform media is still uploading. Save again once it has finished.';
+            setTimeout(() => { this.formError = ''; }, 5000);
         },
 
         // Names of the selected channels that publish their own media
