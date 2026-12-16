@@ -58,7 +58,7 @@ Shows all draft platform posts in a table. Loaded via HTMX into #tab-content.
                     {% endwith %}
                 </td>
                 <td class="px-4 py-3 text-sm text-stone-600 max-w-xs truncate">
-                    {{ pp.post.title|default:pp.post.caption_snippet|default:"(no caption)" }}
+                    {{ pp.effective_title|default:pp.caption_snippet|default:"(no caption)" }}
                 </td>
                 <td class="px-4 py-3">
                     <div class="flex items-center gap-1.5">

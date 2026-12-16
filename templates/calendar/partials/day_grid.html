@@ -61,7 +61,7 @@ Context: day_slots, target_date, workspace.
                 <video src="{{ first_media.media_asset.file.url }}#t=0.5" class="w-5 h-5 rounded object-cover flex-shrink-0" muted preload="metadata"></video>
                 {% endif %}
                 {% endwith %}
-                <span class="truncate">{{ pp.post.title|default:pp.post.caption_snippet|truncatechars:28 }}</span>
+                <span class="truncate">{{ pp.effective_title|default:pp.caption_snippet|truncatechars:28 }}</span>
                 {% if pp.takes_calendar_slot %}
                 <span class="calendar-post-slot-check" title="Scheduled in a channel slot">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>

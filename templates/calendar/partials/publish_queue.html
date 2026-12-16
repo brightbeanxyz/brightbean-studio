@@ -48,7 +48,7 @@ Shows all scheduled platform posts grouped by date. Loaded via HTMX into #tab-co
 
                         <!-- Title / caption -->
                         <p class="text-sm text-stone-600 leading-relaxed">
-                            {{ pp.post.title|default:pp.post.caption_snippet|default:"(no caption)" }}
+                            {{ pp.effective_title|default:pp.caption_snippet|default:"(no caption)" }}
                         </p>
 
                         <!-- Media thumbnails -->
