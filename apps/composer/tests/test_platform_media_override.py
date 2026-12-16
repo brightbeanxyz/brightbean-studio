@@ -7,6 +7,7 @@ the composer save, the scheduling gates, the preview and the publisher.
 """
 
 import json
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -179,6 +180,29 @@ class ComposerSaveTests(PlatformMediaTestBase):
         self.ig_pp.save()
         self.client.post(self.save_url, self._payload())
         self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
+    def test_published_sibling_keeps_the_media_it_sent(self):
+        """A save while one channel is already published must not rewrite that
+        channel's override; the still-editable sibling saves as usual."""
+        self.fb_pp.platform_specific_media = [str(self.square.id)]
+        self.fb_pp.status = PlatformPost.Status.PUBLISHED
+        self.fb_pp.save()
+        response = self.client.post(
+            self.save_url,
+            self._payload(
+                **{
+                    f"override_media_panel_{self.facebook.id}": "1",
+                    f"override_media_{self.facebook.id}": str(self.portrait.id),
+                    f"override_media_panel_{self.instagram.id}": "1",
+                    f"override_media_{self.instagram.id}": str(self.portrait.id),
+                }
+            ),
+        )
+        assert response.status_code in (200, 302), response.content[:300]
+        self.fb_pp.refresh_from_db()
+        self.ig_pp.refresh_from_db()
+        assert self.fb_pp.platform_specific_media == [str(self.square.id)]
         assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
 
     def test_reopened_post_carries_its_saved_overrides(self):
@@ -424,6 +448,30 @@ class OverrideAssetDeletionTests(PlatformMediaTestBase):
         assert [ref["id"] for ref in ctx.exception.referencing_posts] == [str(self.post.id)]
         assert MediaAsset.objects.filter(pk=self.portrait.pk).exists()
 
+    def test_legacy_asset_without_organization_is_protected(self):
+        """Workspace assets from before the organization field may have none; the
+        picker and publisher still accept them, so deletion must still see them."""
+        from apps.media_library.services import ProtectedAssetError, delete_asset
+
+        MediaAsset.objects.filter(pk=self.portrait.pk).update(organization=None)
+        self.portrait.refresh_from_db()
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        assert self.ig_pp.effective_media_assets() == [self.portrait]
+        with self.assertRaises(ProtectedAssetError):
+            delete_asset(self.portrait)
+
+    def test_shared_asset_in_scheduled_override_is_protected(self):
+        from apps.media_library.services import ProtectedAssetError, delete_asset
+
+        shared = self._asset("shared.jpg", shared=True)
+        self.ig_pp.platform_specific_media = [str(shared.id)]
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        with self.assertRaises(ProtectedAssetError):
+            delete_asset(shared)
+
     def test_asset_in_draft_override_can_be_deleted(self):
         from apps.media_library.services import delete_asset
 
@@ -535,3 +583,303 @@ class InstagramOwnMediaTests(PlatformMediaTestBase):
         (preview,) = response.context["previews"]
         assert preview["is_story"] and preview["has_media_override"]
         assert "Instagram Story" in response.content.decode()
+
+
+class ApprovedOverrideQueueTests(PlatformMediaTestBase):
+    """Add to Queue / Prioritise hit the same re-review check as Schedule and Publish Now:
+    a changed override must not take an approved child into a queue slot."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import time
+
+        from apps.calendar.models import PostingSlot, Queue
+
+        for account in (self.facebook, self.instagram):
+            for day in range(7):
+                PostingSlot.objects.create(social_account=account, day_of_week=day, time=time(9, 0))
+            Queue.objects.create(workspace=self.workspace, name=account.account_name, social_account=account)
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.APPROVED)
+        self.save_url = reverse(
+            "composer:save_post_edit",
+            kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id},
+        )
+
+    def _queue(self, action, ig_media):
+        return self.client.post(
+            self.save_url,
+            {
+                "action": action,
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.instagram.id}",
+                f"override_media_panel_{self.facebook.id}": "1",
+                f"override_media_panel_{self.instagram.id}": "1",
+                f"override_media_{self.instagram.id}": ig_media,
+            },
+        )
+
+    def test_changed_override_is_not_queued_without_review(self):
+        from apps.calendar.models import QueueEntry
+
+        for action in ("add_to_queue", "add_to_queue_priority"):
+            with self.subTest(action=action):
+                PlatformPost.objects.filter(post=self.post).update(
+                    status=PlatformPost.Status.APPROVED, platform_specific_media=None
+                )
+                response = self._queue(action, str(self.portrait.id))
+                assert response.status_code in (200, 204, 302), response.content[:300]
+                self.ig_pp.refresh_from_db()
+                assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+                assert self.ig_pp.status == PlatformPost.Status.PENDING_REVIEW
+                assert self.ig_pp.scheduled_at is None
+                assert not QueueEntry.objects.filter(post=self.post).exists()
+
+    def test_unchanged_override_still_queues(self):
+        from apps.calendar.models import QueueEntry
+
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save(update_fields=["platform_specific_media"])
+        response = self._queue("add_to_queue", str(self.portrait.id))
+        assert response.status_code in (200, 204, 302), response.content[:300]
+        statuses = set(PlatformPost.objects.filter(post=self.post).values_list("status", flat=True))
+        assert statuses == {PlatformPost.Status.SCHEDULED}
+        assert QueueEntry.objects.filter(post=self.post).count() == 2
+
+
+class ScheduledOverrideEditTests(PlatformMediaTestBase):
+    """Save Draft skips the scheduling media check, so a changed override on an
+    already-scheduled channel is checked on its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.video = self._asset("clip.mp4", media_type=MediaAsset.MediaType.VIDEO, width=1080, height=1920)
+        self.tt_pp = PlatformPost.objects.create(
+            post=self.post,
+            social_account=self.tiktok,
+            status=PlatformPost.Status.SCHEDULED,
+            scheduled_at=timezone.now() + timedelta(days=1),
+            platform_specific_media=[str(self.video.id)],
+        )
+        self.save_url = reverse(
+            "composer:save_post_edit",
+            kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id},
+        )
+
+    def _save_draft(self, tiktok_media):
+        return self.client.post(
+            self.save_url,
+            {
+                "action": "save_draft",
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.tiktok.id}",
+                f"override_media_panel_{self.tiktok.id}": "1",
+                f"override_media_{self.tiktok.id}": tiktok_media,
+            },
+        )
+
+    def test_removing_a_scheduled_channels_only_video_is_refused(self):
+        response = self._save_draft("")
+        assert response.status_code == 400
+        assert "TikTok" in response.json()["errors"]["media"]
+        self.tt_pp.refresh_from_db()
+        assert self.tt_pp.platform_specific_media == [str(self.video.id)]
+        assert self.tt_pp.status == PlatformPost.Status.SCHEDULED
+
+    def test_swapping_for_another_video_saves(self):
+        other = self._asset("other.mp4", media_type=MediaAsset.MediaType.VIDEO, width=1080, height=1920)
+        response = self._save_draft(str(other.id))
+        assert response.status_code in (200, 302), response.content[:300]
+        self.tt_pp.refresh_from_db()
+        assert self.tt_pp.platform_specific_media == [str(other.id)]
+
+
+class ApprovalSurfaceMediaTests(PlatformMediaTestBase):
+    """Reviewers (team and client) see the media each channel will publish."""
+
+    def setUp(self):
+        super().setUp()
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+
+    def test_groups_channels_by_the_media_they_publish(self):
+        from apps.composer.services import annotate_channel_media
+
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        groups = {g["channels"]: (g["own"], g["assets"]) for g in post.channel_media}
+        assert groups == {"Facebook": (False, [self.square]), "Instagram": (True, [self.portrait])}
+        assert post.lead_media_asset == self.square
+
+    def test_post_without_overrides_keeps_the_plain_view(self):
+        from apps.composer.services import annotate_channel_media
+
+        self.ig_pp.platform_specific_media = None
+        self.ig_pp.save()
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        assert post.channel_media is None
+
+    def test_override_only_post_leads_with_the_channels_media(self):
+        from apps.composer.services import annotate_channel_media
+
+        PostMedia.objects.filter(post=self.post).delete()
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        assert post.lead_media_asset == self.portrait
+        groups = {g["channels"]: g["assets"] for g in post.channel_media}
+        assert groups == {"Facebook": [], "Instagram": [self.portrait]}
+
+    def test_team_approval_row_shows_each_channels_media(self):
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.PENDING_REVIEW)
+        response = self.client.get(
+            reverse("calendar:publish_tab_approvals", kwargs={"workspace_id": self.workspace.id})
+        )
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert self.portrait.file.url in body
+        assert "Instagram · own media" in body
+
+    def test_client_approval_card_shows_each_channels_media(self):
+        client_user = User.objects.create_user(
+            email="client@example.com", password="testpass123", tos_accepted_at=timezone.now()
+        )
+        WorkspaceMembership.objects.create(
+            user=client_user, workspace=self.workspace, workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT
+        )
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.PENDING_CLIENT)
+        self.client.force_login(client_user)
+        session = self.client.session
+        session["is_portal_session"] = True
+        session["portal_workspace_id"] = str(self.workspace.id)
+        session.save()
+        response = self.client.get(reverse("client_portal:approval_queue"))
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert self.portrait.file.url in body
+        assert "Instagram · own media" in body
+
+
+class AutosaveOverrideTests(PlatformMediaTestBase):
+    """Autosave keeps a draft's per-platform media, so reopening it after "Saved"
+    shows what was picked."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse(
+            "composer:autosave_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id}
+        )
+
+    def _autosave(self, **extra):
+        return self.client.post(
+            self.url,
+            {
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.instagram.id}",
+                **extra,
+            },
+        )
+
+    def test_draft_override_is_autosaved_and_cleared(self):
+        panel = {f"override_media_panel_{self.instagram.id}": "1"}
+        response = self._autosave(**panel, **{f"override_media_{self.instagram.id}": str(self.portrait.id)})
+        assert response.status_code == 200
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
+        self._autosave(**panel)
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media is None
+
+    def test_autosave_without_the_panel_leaves_the_override_alone(self):
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+        self._autosave()
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
+    def test_autosave_leaves_scheduled_and_approved_rows_to_the_full_save(self):
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        self.fb_pp.status = PlatformPost.Status.APPROVED
+        self.fb_pp.save()
+        self._autosave(
+            **{
+                f"override_media_panel_{self.instagram.id}": "1",
+                f"override_media_{self.instagram.id}": str(self.portrait.id),
+                f"override_media_panel_{self.facebook.id}": "1",
+                f"override_media_{self.facebook.id}": str(self.portrait.id),
+            }
+        )
+        self.ig_pp.refresh_from_db()
+        self.fb_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media is None
+        assert self.fb_pp.platform_specific_media is None
+        assert self.fb_pp.status == PlatformPost.Status.APPROVED
+
+
+class OverrideUploadGuardTests(PlatformMediaTestBase):
+    def test_composer_form_holds_its_save_while_override_media_uploads(self):
+        """The form only carries finished override uploads, so its own save request
+        is cancelled (htmx:before-request) while one is still in flight."""
+        response = self.client.get(
+            reverse("composer:compose_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+        )
+        body = response.content.decode()
+        assert '@htmx:before-request="guardOverrideUploads($event)"' in body
+        guard = body[body.index("guardOverrideUploads(event) {") :][:600]
+        assert "Object.values(this.overrideMediaUploading).some(Boolean)" in guard
+        assert "event.preventDefault()" in guard
+
+
+class VersionDiffOverrideTests(PlatformMediaTestBase):
+    def _rows(self, ig_media=None, *, legacy=False):
+        rows = []
+        for account in (self.facebook, self.instagram):
+            row = {"social_account_id": str(account.id), "platform": account.platform, "caption_override": None}
+            if not legacy:
+                row["media_override"] = (ig_media or []) if account == self.instagram else []
+            rows.append(row)
+        return {"caption": "hello", "media": [], "platform_posts": rows}
+
+    def test_snapshot_from_before_overrides_is_not_a_platform_change(self):
+        from apps.approvals.views import _build_diff
+
+        diff = _build_diff(self._rows(legacy=True), self._rows())
+        assert diff["platforms_changed"] is False
+        assert diff["platform_media_changes"] == []
+
+    def test_override_change_is_shown_as_that_platforms_media(self):
+        from apps.approvals.views import _build_diff
+
+        diff = _build_diff(self._rows(), self._rows([str(self.portrait.id)]))
+        assert diff["platforms_changed"] is False
+        assert diff["platform_media_changes"] == [{"platform": "Instagram", "old": [], "new": [str(self.portrait.id)]}]
+
+    def test_diff_view_renders_the_platform_media_change(self):
+        from apps.composer.models import PostVersion
+
+        PostVersion.objects.create(
+            post=self.post, version_number=1, snapshot=self._rows(legacy=True), created_by=self.user
+        )
+        PostVersion.objects.create(
+            post=self.post, version_number=2, snapshot=self._rows([str(self.portrait.id)]), created_by=self.user
+        )
+        response = self.client.get(
+            reverse("approvals:version_diff", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+        )
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "Instagram Media Changes" in body
+        assert "Target platforms have been modified" not in body

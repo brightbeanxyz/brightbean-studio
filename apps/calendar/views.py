@@ -603,6 +603,10 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
         # Actionability follows the child platforms, not the aggregate Post.status
         # (a lower-ranked sibling like draft must not mask a pending child).
         post.is_actionable = any(pp.status in ("pending_review", "pending_client") for pp in post.platform_posts.all())
+    # Reviewers approve the media each channel publishes, not only the post's attachments.
+    from apps.composer.services import annotate_channel_media
+
+    annotate_channel_media(posts, workspace)
 
     # Pill counts in one conditional-aggregate query (was 6 separate COUNTs).
     counts = (

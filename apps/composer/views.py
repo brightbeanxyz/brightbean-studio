@@ -318,8 +318,10 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
         # This account's own media (e.g. a 4:5 image for Instagram while
         # Facebook keeps the post's 1:1). Stored only as ids the workspace may
         # use; an empty choice clears it so the account uses the post's media.
+        # A published or publishing row keeps the media it actually sent, so
+        # reopening or cloning the post shows that rather than a later edit.
         override_assets = _posted_media_override(request, acc_id, workspace)
-        if override_assets is not None:
+        if override_assets is not None and pp.status not in PlatformPost.PROTECTED_STATUSES:
             pp.platform_specific_media = [str(asset.id) for asset in override_assets] or None
 
         # Per-platform extras
@@ -666,6 +668,43 @@ def _validate_required_media(request, post, workspace, action):
     which = "that account" if len(blocked) == 1 else "those accounts"
     sentences.append(f"Add {wanted} to this post, or deselect {which}.")
     return JsonResponse({"errors": {"media": " ".join(sentences)}}, status=400)
+
+
+def _scheduled_override_blocker(request, post, workspace):
+    """A 400 when a submitted media change would strand an already-scheduled channel.
+
+    Saving a draft skips ``_validate_required_media``, but it still writes each
+    channel's own media. Removing a scheduled TikTok row's only video that way
+    would leave it queued to fail, so a changed override on a ``scheduled`` row
+    is held to what the platform needs, as ``media_change_blocker`` holds a
+    change to the post's own media.
+    """
+    if post._state.adding:
+        return None
+    selected = {str(uuid.UUID(a)) for a in _parse_selected_account_ids(request.POST.get("selected_accounts", ""))}
+    children = post.platform_posts.filter(status=PlatformPost.Status.SCHEDULED).select_related("social_account")
+    post_types = None
+    for child in children:
+        if str(child.social_account_id) not in selected:
+            continue
+        override_assets = _posted_media_override(request, child.social_account_id, workspace)
+        if override_assets is None or [str(a.id) for a in override_assets] == child.media_override_ids:
+            continue
+        if override_assets:
+            media_types = usable_media_types(override_assets)
+        else:
+            if post_types is None:
+                post_types = post_media_types(post)
+            media_types = post_types
+        if media_blocker(child.social_account, media_types=media_types):
+            platform = child.social_account.get_platform_display()
+            need = "a video" if is_video_only(child.social_account.platform) else "an image or a video"
+            message = (
+                f"This post is scheduled to {platform}, which needs {need}. "
+                f"Keep one in its media, or unschedule it for {platform} first."
+            )
+            return JsonResponse({"errors": {"media": message}}, status=400)
+    return None
 
 
 def _save_version(post, user):
@@ -1200,6 +1239,28 @@ def _revert_approved_to_review(post):
     return reverted
 
 
+def _revert_if_content_changed(post, orig_content):
+    """Send approved children back for review when this save changed reviewable content.
+
+    ``orig_content`` is the ``_base_content_snapshot`` taken before the save
+    (``None`` for a new post). Returns the reverted children, so a publish
+    action in the same save can leave them out instead of scheduling the
+    just-edited, no-longer-approved content.
+    """
+    if not _reviewable_content_changed(post, orig_content):
+        return []
+    return _revert_approved_to_review(post)
+
+
+def _without_reverted(post, only, reverted):
+    """``only`` (``None`` = every child) minus the children in ``reverted``."""
+    if not reverted:
+        return only
+    reverted_ids = {str(pp.id) for pp in reverted}
+    candidates = only if only is not None else [pp.id for pp in post.platform_posts.all()]
+    return [pid for pid in candidates if str(pid) not in reverted_ids]
+
+
 def _platform_status_map(post):
     """Return ``{platform_post_id: status}`` for HTMX response headers."""
     return {str(pp.id): pp.status for pp in post.platform_posts.all()}
@@ -1302,6 +1363,8 @@ def save_post(request, workspace_id, post_id=None):
         return collaborators_error_response
 
     media_error = _validate_required_media(request, post, workspace, action)
+    if media_error is None and action not in _PUBLISH_COMMITTING_ACTIONS:
+        media_error = _scheduled_override_blocker(request, post, workspace)
     if media_error is not None:
         return media_error
 
@@ -1360,6 +1423,11 @@ def save_post(request, workspace_id, post_id=None):
         # Ensure PlatformPost rows exist for every selected account before the
         # queue service writes per-platform scheduled_at values.
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review before any slot is
+        # written, as it does for Schedule / Publish Now below.
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         # "Next Available" always places the post in the queue's soonest open
         # slot. It deliberately ignores the Schedule-panel date/time: those
         # inputs are prefilled from the post's own scheduled_at/proposed time
@@ -1373,7 +1441,9 @@ def save_post(request, workspace_id, post_id=None):
                 for q in queues:
                     add_to_queue(post, q)
                 # Transition every child whose scheduled_at was filled in.
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1399,12 +1469,18 @@ def save_post(request, workspace_id, post_id=None):
         post.proposed_publish_at = None
         post.save()
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review first (see add_to_queue above).
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         try:
             # One transaction across every queue (see add_to_queue above).
             with transaction.atomic():
                 for q in queues:
                     add_to_queue(post, q, priority=True)
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1537,20 +1613,14 @@ def save_post(request, workspace_id, post_id=None):
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
     # Only ``approved`` children are reverted; anything else is a no-op.
-    content_changed = _reviewable_content_changed(post, _orig_content)
-    reverted_ids = {str(pp.id) for pp in _revert_approved_to_review(post)} if content_changed else set()
+    reverted = _revert_if_content_changed(post, _orig_content)
 
     # Move existing children to the requested target state (no-op for save_draft —
     # children that are already mid-workflow stay put). Children just reverted for
     # re-review are excluded so a same-save publish action can't drag them back
     # out of review.
     if pending_target:
-        if reverted_ids:
-            candidates = scoped_ids if scoped_ids is not None else [pp.id for pp in post.platform_posts.all()]
-            target_only = [pid for pid in candidates if str(pid) not in reverted_ids]
-        else:
-            target_only = scoped_ids
-        _transition_post_children(post, pending_target, only=target_only)
+        _transition_post_children(post, pending_target, only=_without_reverted(post, scoped_ids, reverted))
 
     # Save version
     _save_version(post, request.user)
@@ -1722,6 +1792,11 @@ def transition_platform_post(request, workspace_id, post_id, platform_post_id):
     return JsonResponse({"ok": True, "status": pp.status, "platform_post_id": str(pp.id)})
 
 
+# Statuses whose per-platform media an autosave may write: not yet in review or
+# scheduled, so a change needs no re-approval or media check.
+_AUTOSAVE_MEDIA_STATUSES = frozenset({"draft", "changes_requested", "rejected"})
+
+
 @login_required
 @require_permission("create_posts")
 @require_POST
@@ -1796,10 +1871,19 @@ def autosave(request, workspace_id, post_id=None):
     selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
     _remove_deselected_platform_posts(request, post, selected_ids)
     for acc_id in selected_ids:
-        PlatformPost.objects.get_or_create(
+        pp, _created = PlatformPost.objects.get_or_create(
             post=post,
             social_account_id=acc_id,
         )
+        # A draft's own media is kept like its text, through the same panel
+        # marker as the full save. Rows further along wait for that save, which
+        # checks the media (scheduled) or the review (approved) first.
+        if pp.status in _AUTOSAVE_MEDIA_STATUSES:
+            override_assets = _posted_media_override(request, acc_id, workspace)
+            override_ids = [str(asset.id) for asset in override_assets or []] or None
+            if override_assets is not None and override_ids != pp.platform_specific_media:
+                pp.platform_specific_media = override_ids
+                pp.save(update_fields=["platform_specific_media", "updated_at"])
 
     # Instagram's settings go through the save's own rules here too: they decide
     # whether the post goes out as a Story at all, so an autosave that said

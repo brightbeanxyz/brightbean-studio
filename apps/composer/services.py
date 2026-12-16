@@ -521,3 +521,54 @@ def media_change_blocker(post, *, media_types_after) -> str:
                 f"Keep one on the post, or unschedule it for {platform} first."
             )
     return ""
+
+
+def annotate_channel_media(posts, workspace) -> None:
+    """Tell review surfaces what media each channel of each post will publish.
+
+    Sets ``post.channel_media`` to ``None`` when every channel publishes the
+    post's attachments (what those surfaces already show). Otherwise to one
+    ``{"channels", "assets", "own"}`` group per distinct media set, in channel
+    order, so a reviewer approves the media that goes live: e.g. Facebook with
+    the post's 1:1 image, Instagram with its own 4:5. Also sets
+    ``post.lead_media_asset``: the post's first attachment, else the first asset
+    a channel publishes of its own.
+
+    Expects ``platform_posts__social_account`` and
+    ``media_attachments__media_asset`` prefetched; the overrides of every post
+    resolve in one query.
+    """
+    from apps.composer.models import resolve_media_assets
+
+    override_ids = list(
+        dict.fromkeys(aid for post in posts for pp in post.platform_posts.all() for aid in pp.media_override_ids)
+    )
+    by_id = {str(a.id): a for a in resolve_media_assets(override_ids, workspace)} if override_ids else {}
+    for post in posts:
+        shared = [pm.media_asset for pm in post.media_attachments.all()]
+        children = list(post.platform_posts.all())
+        platform_counts: dict[str, int] = {}
+        for pp in children:
+            platform_counts[pp.social_account.platform] = platform_counts.get(pp.social_account.platform, 0) + 1
+        groups: dict[tuple, dict] = {}
+        has_own = False
+        for pp in children:
+            own = [by_id[aid] for aid in pp.media_override_ids if aid in by_id]
+            has_own = has_own or bool(own)
+            assets = own or shared
+            account = pp.social_account
+            label = account.get_platform_display()
+            if platform_counts[account.platform] > 1:
+                label = f"{label} · {account.account_name}"
+            group = groups.setdefault(
+                (bool(own), tuple(str(a.id) for a in assets)), {"channels": [], "assets": assets, "own": bool(own)}
+            )
+            group["channels"].append(label)
+        post.channel_media = (
+            [{**group, "channels": ", ".join(group["channels"])} for group in groups.values()] if has_own else None
+        )
+        post.lead_media_asset = (
+            shared[0]
+            if shared
+            else next((group["assets"][0] for group in (post.channel_media or []) if group["assets"]), None)
+        )

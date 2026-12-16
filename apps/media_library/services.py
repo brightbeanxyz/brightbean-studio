@@ -373,11 +373,15 @@ def _check_post_references(asset):
     # to publish the post's media in its place. Few rows carry an override, and
     # the JSON list is matched in Python so this also runs on SQLite.
     asset_id = str(asset.id)
+    # Scoped like the picker and publisher (``for_workspace_with_shared``): a
+    # workspace's own asset is matched by its workspace, since an older one may
+    # have no organization; a shared asset by its organization.
+    if asset.workspace_id:
+        scope = {"post__workspace_id": asset.workspace_id}
+    else:
+        scope = {"post__workspace__organization_id": asset.organization_id}
     own_media_rows = (
-        PlatformPost.objects.filter(
-            status__in=in_flight,
-            post__workspace__organization_id=asset.organization_id,
-        )
+        PlatformPost.objects.filter(status__in=in_flight, **scope)
         .exclude(platform_specific_media=None)
         .select_related("post")
         .only("platform_specific_media", "post__id", "post__caption")
