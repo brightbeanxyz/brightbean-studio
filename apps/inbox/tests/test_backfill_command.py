@@ -74,7 +74,7 @@ class TestBackfillInbox:
         assert provider.get_messages.call_args_list[1].kwargs["page_token"] == "next-page"
 
     def test_other_platforms_are_not_passed_a_flag_they_do_not_take(self, backfill_workspace):
-        """Only YouTube's provider has the parameter; passing it elsewhere is a TypeError."""
+        """Only YouTube's and LinkedIn's providers have the parameter; elsewhere it is a TypeError."""
         _account(backfill_workspace, "facebook", "fb-backfill")
         provider = MagicMock()
         provider.get_messages.return_value = []
@@ -93,3 +93,14 @@ class TestBackfillInbox:
             call_command("backfill_inbox", "--days", "90", stdout=StringIO())
 
         assert get_provider.call_args.args[1]["organization_id"] == "98765"
+
+    @pytest.mark.parametrize("platform", ["linkedin_company", "linkedin_personal"])
+    def test_linkedin_walks_every_post(self, backfill_workspace, platform):
+        """The routine poll reads only the latest posts; a comment in the window can be on any post."""
+        _account(backfill_workspace, platform, "98765")
+
+        with patch("apps.inbox.management.commands.backfill_inbox.get_provider") as get_provider:
+            get_provider.return_value.get_messages.return_value = []
+            call_command("backfill_inbox", "--days", "90", stdout=StringIO())
+
+        assert get_provider.return_value.get_messages.call_args.kwargs["deep"] is True

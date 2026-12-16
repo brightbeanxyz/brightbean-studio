@@ -1,9 +1,10 @@
 """LinkedIn inbox polling reads Company Page posts and their comments."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from providers.exceptions import APIError
+from providers.linkedin import LinkedInProvider
 from providers.linkedin_company import LinkedInCompanyProvider
 from providers.linkedin_personal import LinkedInPersonalProvider
 from providers.types import AccountProfile
@@ -22,16 +23,22 @@ def _comment(actor, text, when=1_790_000_000_000):
     }
 
 
-def _company(comments, rest_comments_forbidden=False):
+def _company(comments, rest_comments_forbidden=False, posts=None):
     provider = LinkedInCompanyProvider({"client_id": "id", "client_secret": "secret", "organization_id": "123"})
     provider.get_profile = MagicMock(return_value=AccountProfile(platform_id="admin", name="Admin", avatar_url=None))
     calls = []
+    posts = [{"id": POST}] if posts is None else posts
 
     def request(method, url, **kwargs):
-        calls.append((url, kwargs.get("params")))
+        params = kwargs.get("params") or {}
+        calls.append((url, params))
         if rest_comments_forbidden and "/rest/socialActions/" in url:
             raise APIError("forbidden", status_code=403)
-        data = {"elements": [{"id": POST}]} if url.endswith("/rest/posts") else {"elements": comments}
+        if url.endswith("/rest/posts"):
+            start = params.get("start", 0)
+            data = {"elements": posts[start : start + params["count"]]}
+        else:
+            data = {"elements": comments}
         return SimpleNamespace(json=lambda: data)
 
     provider._request = MagicMock(side_effect=request)
@@ -125,6 +132,38 @@ def test_personal_oidc_account_still_reads_nothing():
 
     assert provider.get_messages("token") == []
     provider._request.assert_not_called()
+
+
+def _post_calls(calls):
+    return [params for url, params in calls if url.endswith("/rest/posts")]
+
+
+def test_routine_company_poll_reads_only_the_latest_five_posts():
+    """Each post costs a comments request; the poll's price is bounded by this cap."""
+    posts = [{"id": f"urn:li:share:{n}"} for n in range(60)]
+    provider, calls = _company([], posts=posts)
+    provider.get_messages("token")
+
+    assert [p["count"] for p in _post_calls(calls)] == [5]
+    assert len([url for url, _ in calls if "/socialActions/" in url]) == 5
+
+
+def test_deep_company_poll_pages_through_every_post():
+    """backfill_inbox: a comment in the window can sit on any post, not just the latest."""
+    posts = [{"id": f"urn:li:share:{n}"} for n in range(60)]
+    provider, calls = _company([], posts=posts)
+    provider.get_messages("token", deep=True)
+
+    assert [p.get("start", 0) for p in _post_calls(calls)] == [0, 50]
+    assert len([url for url, _ in calls if "/socialActions/" in url]) == 60
+
+
+def test_personal_poll_passes_the_deep_walk_through():
+    provider = LinkedInPersonalProvider({"client_id": "id", "client_secret": "secret", "_oauth_mode": "cm"})
+    with patch.object(LinkedInProvider, "get_messages", return_value=[]) as base:
+        provider.get_messages("token", deep=True)
+
+    assert base.call_args.kwargs["deep"] is True
 
 
 def test_comment_without_a_urn_field_gets_one_from_its_thread_and_id():

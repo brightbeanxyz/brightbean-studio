@@ -578,9 +578,9 @@ def test_youtube_is_polled_once_past_its_platform_floor(workspace):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("minutes_ago", "polled"), [(10, False), (20, True)])
+@pytest.mark.parametrize(("minutes_ago", "polled"), [(10, False), (170, False), (190, True)])
 def test_linkedin_company_page_has_its_own_platform_floor(workspace, minutes_ago, polled):
-    """A Page poll costs 21+ LinkedIn requests; the 5-minute cycle would spend 6,000+ a day."""
+    """A Page poll costs up to 7 LinkedIn requests; the Development tier allows 100 per member a day."""
     SocialAccount.objects.create(
         workspace=workspace,
         platform="linkedin_company",

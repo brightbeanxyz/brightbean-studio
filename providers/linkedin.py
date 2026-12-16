@@ -573,22 +573,45 @@ class LinkedInProvider(SocialProvider):
         """Actor URNs whose comments are our own and must not reach the inbox."""
         return set()
 
-    def get_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
+    # How many of the author's latest posts a routine poll reads comments on.
+    # Each post costs at least one comments request, so this is the poll's price.
+    _inbox_posts_per_poll = 20
+    # Page size for the explicit backfill's walk through every post.
+    _INBOX_POSTS_PAGE_SIZE = 50
+
+    def _inbox_posts(self, access_token: str, author: str, *, deep: bool) -> list[dict]:
+        """The author's posts to read comments on: the latest few, or all of them.
+
+        A routine poll reads only the latest ``_inbox_posts_per_poll``. ``deep``
+        (``backfill_inbox``) pages through every post instead, because a comment
+        inside the requested window can sit on any post, however old.
+        """
+        count = self._INBOX_POSTS_PAGE_SIZE if deep else self._inbox_posts_per_poll
+        posts: list[dict] = []
+        start = 0
+        while True:
+            resp = self._request(
+                "GET",
+                f"{API_BASE}/rest/posts",
+                access_token=access_token,
+                headers=LINKEDIN_HEADERS,
+                params={"q": "author", "author": author, "count": count, **({"start": start} if start else {})},
+            )
+            elements = resp.json().get("elements", [])
+            posts.extend(elements)
+            if not deep or len(elements) < count:
+                return posts
+            start += count
+
+    def get_messages(
+        self, access_token: str, since: datetime | None = None, *, deep: bool = False
+    ) -> list[InboxMessage]:
         author = self._inbox_author_urn(access_token)
         if not author:
             return []
         own_actors = self._inbox_own_actors(access_token, author)
 
-        # Fetch recent posts by this author
-        params: dict = {"q": "author", "author": author, "count": 20}
-        resp = self._request(
-            "GET",
-            f"{API_BASE}/rest/posts",
-            access_token=access_token,
-            headers=LINKEDIN_HEADERS,
-            params=params,
-        )
-        posts = resp.json().get("elements", [])
+        posts = self._inbox_posts(access_token, author, deep=deep)
 
         messages: list[InboxMessage] = []
 

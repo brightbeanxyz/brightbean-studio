@@ -37,6 +37,12 @@ class LinkedInCompanyProvider(LinkedInProvider):
         org_id = self.credentials.get("organization_id")
         return f"urn:li:organization:{org_id}" if org_id else None
 
+    # A routine Page poll reads comments on the 5 latest posts only: with the
+    # posts list and the /rest probe below that is at most 7 requests, which
+    # INBOX_PLATFORM_MIN_POLL_SECONDS["linkedin_company"] budgets against
+    # LinkedIn's daily limits. ``backfill_inbox`` still walks every post.
+    _inbox_posts_per_poll = 5
+
     # Set once the versioned comments endpoint answered 403 for this app.
     _legacy_comments = False
 
