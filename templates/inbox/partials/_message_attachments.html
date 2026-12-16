@@ -1,0 +1,16 @@
+{% for attachment in attachments %}
+<div class="mt-3">
+    {% if not attachment.url %}
+    <p class="text-sm text-stone-500">{{ attachment.type|title }} attachment unavailable.</p>
+    {% elif attachment.type == 'image' %}
+    <a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer"><img src="{{ attachment.url }}" loading="lazy" referrerpolicy="no-referrer" alt="Incoming image attachment" class="max-h-64 rounded-lg"></a>
+    {% elif attachment.type == 'video' %}
+    <video controls preload="none" class="max-h-64 rounded-lg" src="{{ attachment.url }}">Video attachment unavailable.</video>
+    {% elif attachment.type == 'audio' %}
+    <audio controls preload="none" src="{{ attachment.url }}">Audio attachment unavailable.</audio>
+    {% else %}
+    <a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer" class="text-sm underline">Open {{ attachment.type }} attachment</a>
+    {% endif %}
+    {% if attachment.url %}<p class="text-xs text-stone-500 mt-1">If the attachment is unavailable, open the conversation in Instagram.</p>{% endif %}
+</div>
+{% endfor %}

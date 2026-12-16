@@ -1,0 +1,171 @@
+"""DM conversations in the inbox feed, detail panel and bulk actions."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.inbox.models import InboxMessage, InboxReply
+from apps.members.models import WorkspaceMembership
+from apps.social_accounts.models import SocialAccount
+
+DM = InboxMessage.MessageType.DM
+UNREAD = InboxMessage.Status.UNREAD
+
+
+@pytest.fixture
+def logged_in(client, inbox_workspace, org_owner, user):
+    WorkspaceMembership.objects.create(user=user, workspace=inbox_workspace, workspace_role="owner")
+    client.force_login(user)
+    return client
+
+
+def _dm(account, peer, mid, *, minutes_ago, body=None, status=UNREAD, extra=None):
+    return InboxMessage(
+        workspace=account.workspace,
+        social_account=account,
+        platform_message_id=mid,
+        message_type=DM,
+        sender_name=f"Customer {peer}",
+        sender_handle=peer,
+        body=body if body is not None else f"body {mid}",
+        status=status,
+        extra=extra if extra is not None else {"sender_id": peer, "conversation_id": f"c-{peer}"},
+        received_at=timezone.now() - timedelta(minutes=minutes_ago),
+    )
+
+
+def _feed(client, workspace, query=""):
+    return client.get(f"/workspace/{workspace.id}/inbox/{query}").content.decode()
+
+
+@pytest.mark.django_db
+def test_feed_collapses_a_peer_into_one_row_with_the_full_count(logged_in, inbox_workspace, inbox_account):
+    InboxMessage.objects.bulk_create(
+        [_dm(inbox_account, "psid-1", f"a-{i}", minutes_ago=i) for i in range(3)]
+        + [_dm(inbox_account, "psid-2", "b-0", minutes_ago=1)]
+    )
+    # A comment by the same person is not part of the DM conversation.
+    comment = _dm(inbox_account, "psid-1", "c-0", minutes_ago=2)
+    comment.message_type = InboxMessage.MessageType.COMMENT
+    comment.save()
+
+    html = _feed(logged_in, inbox_workspace)
+
+    assert "body a-0" in html
+    assert "body a-1" not in html and "body a-2" not in html
+    assert "body b-0" in html
+    assert "body c-0" in html
+    assert html.count("3 msgs") == 1
+    assert "1 msgs" not in html
+
+
+@pytest.mark.django_db
+def test_a_chatty_peer_does_not_push_everyone_else_off_the_feed(logged_in, inbox_workspace, inbox_account):
+    """The first page used to be cut from the newest 200 rows before grouping."""
+    InboxMessage.objects.bulk_create(
+        [_dm(inbox_account, "psid-chatty", f"chat-{i}", minutes_ago=i) for i in range(210)]
+        + [_dm(inbox_account, "psid-quiet", "quiet-0", minutes_ago=500)]
+    )
+
+    html = _feed(logged_in, inbox_workspace)
+
+    assert "body chat-0" in html
+    assert "body quiet-0" in html
+    assert "210 msgs" in html
+
+
+@pytest.mark.django_db
+def test_same_peer_on_two_accounts_stays_two_conversations(logged_in, inbox_workspace, inbox_account):
+    other = SocialAccount.objects.create(
+        workspace=inbox_workspace,
+        platform="instagram",
+        account_platform_id="ig-1",
+        account_name="IG",
+        oauth_access_token="tok",
+    )
+    InboxMessage.objects.bulk_create(
+        [_dm(inbox_account, "same", "fb-0", minutes_ago=0), _dm(other, "same", "ig-0", minutes_ago=1)]
+    )
+
+    html = _feed(logged_in, inbox_workspace)
+
+    assert "body fb-0" in html
+    assert "body ig-0" in html
+
+
+@pytest.mark.django_db
+def test_filters_pick_the_newest_matching_message_of_a_conversation(logged_in, inbox_workspace, inbox_account):
+    InboxMessage.objects.bulk_create(
+        [
+            _dm(inbox_account, "psid-1", "new", minutes_ago=0, status=InboxMessage.Status.OPEN),
+            _dm(inbox_account, "psid-1", "old", minutes_ago=5, status=UNREAD),
+        ]
+    )
+
+    html = _feed(logged_in, inbox_workspace, "?status=unread")
+
+    assert "body old" in html
+    assert "body new" not in html
+
+
+@pytest.mark.django_db
+def test_conversation_panel_shows_each_messages_attachments(logged_in, inbox_workspace, inbox_account):
+    older = _dm(
+        inbox_account,
+        "psid-1",
+        "img",
+        minutes_ago=5,
+        body="",
+        extra={
+            "sender_id": "psid-1",
+            "attachments": [{"type": "image", "payload": {"url": "https://cdn.example/a.jpg"}}],
+        },
+    )
+    newer = _dm(inbox_account, "psid-1", "txt", minutes_ago=0)
+    InboxMessage.objects.bulk_create([older, newer])
+
+    html = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{newer.id}/", HTTP_HX_REQUEST="true").content.decode()
+
+    assert "https://cdn.example/a.jpg" in html
+    assert "body txt" in html
+
+
+@pytest.mark.django_db
+def test_opening_any_message_shows_the_whole_conversation_and_replies(logged_in, inbox_workspace, inbox_account, user):
+    older = _dm(inbox_account, "psid-1", "first", minutes_ago=10)
+    newer = _dm(inbox_account, "psid-1", "second", minutes_ago=0)
+    stranger = _dm(inbox_account, "psid-2", "stranger", minutes_ago=3)
+    InboxMessage.objects.bulk_create([older, newer, stranger])
+    InboxReply.objects.create(
+        inbox_message=older, author=user, body="our answer", status=InboxReply.Status.SENT, sent_at=timezone.now()
+    )
+
+    html = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{older.id}/", HTTP_HX_REQUEST="true").content.decode()
+
+    assert "body first" in html and "body second" in html and "our answer" in html
+    assert "body stranger" not in html
+    # Replies go to the newest message, whichever one was opened.
+    assert f"/inbox/{newer.id}/reply/" in html
+    assert set(InboxMessage.objects.filter(sender_handle="psid-1").values_list("status", flat=True)) == {"open"}
+    assert InboxMessage.objects.get(pk=stranger.pk).status == UNREAD
+
+
+@pytest.mark.django_db
+def test_bulk_resolve_resolves_the_whole_conversation(logged_in, inbox_workspace, inbox_account):
+    newest = _dm(inbox_account, "psid-1", "n", minutes_ago=0)
+    InboxMessage.objects.bulk_create(
+        [newest, _dm(inbox_account, "psid-1", "o", minutes_ago=5), _dm(inbox_account, "psid-2", "x", minutes_ago=1)]
+    )
+
+    response = logged_in.post(
+        f"/workspace/{inbox_workspace.id}/inbox/bulk-action/",
+        {"message_ids": str(newest.id), "action": "resolve"},
+        HTTP_HX_REQUEST="true",
+    )
+
+    assert response.status_code == 200
+    statuses = dict(InboxMessage.objects.values_list("platform_message_id", "status"))
+    assert statuses == {"n": "resolved", "o": "resolved", "x": "unread"}
+    html = response.content.decode()
+    assert "body n" in html and "body o" not in html
