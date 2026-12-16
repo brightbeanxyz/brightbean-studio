@@ -212,8 +212,12 @@ def test_missing_scope_is_retryable_and_does_not_force_existing_reconnection(cha
     assert channel.oauth_refresh_token == "fictional-refresh"
 
 
-def test_history_keeps_180_days_and_drops_arbitrary_old_response_payloads(channel):
-    now = timezone.now()
+@pytest.mark.parametrize("utc_hour", [3, 12], ids=["pacific-day-behind-utc", "same-day"])
+def test_history_keeps_180_days_and_drops_arbitrary_old_response_payloads(channel, utc_hour):
+    # Pinned rather than read off the wall clock: before 07:00/08:00 UTC the
+    # Pacific date is still yesterday, and that is the window a UTC-dated test
+    # only failed in when CI happened to run then.
+    now = timezone.now().replace(hour=utc_hour, minute=0, second=0, microsecond=0)
     today = now.astimezone(PACIFIC).date()
     old = AccountInsightsSnapshot.objects.create(
         social_account=channel, metric_key="views", date=today - timedelta(days=181), value=4
