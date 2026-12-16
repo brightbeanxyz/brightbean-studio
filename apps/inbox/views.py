@@ -1,12 +1,14 @@
 """Views for the Unified Social Inbox (F-3.1)."""
 
 import logging
+import uuid
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from apps.members.decorators import require_permission
@@ -101,6 +103,29 @@ def _filter_values(request, name):
     return [value for value in request.GET.getlist(name) if value]
 
 
+def _uuid_filter_values(request, name):
+    """Selected ids for a filter, keeping only well-formed UUIDs.
+
+    A stale bookmark or a hand-edited URL is just a filter that doesn't apply,
+    not a reason to answer 500 (the UUID column rejects the value outright).
+    """
+    values = []
+    for value in _filter_values(request, name):
+        try:
+            values.append(uuid.UUID(value))
+        except ValueError:
+            continue
+    return values
+
+
+def _date_filter_value(request, name):
+    """A ``YYYY-MM-DD`` filter value as a date, or None when absent or invalid."""
+    try:
+        return parse_date(request.GET.get(name, "").strip())
+    except ValueError:  # well-formed but impossible, like 2026-13-45
+        return None
+
+
 @login_required
 @require_permission("use_inbox")
 def inbox_feed(request, workspace_id):
@@ -121,7 +146,7 @@ def inbox_feed(request, workspace_id):
     if platforms:
         qs = qs.filter(social_account__platform__in=platforms)
 
-    accounts = _filter_values(request, "account")
+    accounts = _uuid_filter_values(request, "account")
     if accounts:
         qs = qs.filter(social_account_id__in=accounts)
 
@@ -134,18 +159,20 @@ def inbox_feed(request, workspace_id):
         qs = qs.filter(status__in=statuses)
 
     assigned = request.GET.get("assigned")
-    if assigned:
-        qs = qs.filter(assigned_to__isnull=True) if assigned == "unassigned" else qs.filter(assigned_to_id=assigned)
+    if assigned == "unassigned":
+        qs = qs.filter(assigned_to__isnull=True)
+    elif assignees := _uuid_filter_values(request, "assigned"):
+        qs = qs.filter(assigned_to_id=assignees[0])
 
     sentiments = _filter_values(request, "sentiment")
     if sentiments:
         qs = qs.filter(sentiment__in=sentiments)
 
-    date_from = request.GET.get("date_from")
+    date_from = _date_filter_value(request, "date_from")
     if date_from:
         qs = qs.filter(received_at__date__gte=date_from)
 
-    date_to = request.GET.get("date_to")
+    date_to = _date_filter_value(request, "date_to")
     if date_to:
         qs = qs.filter(received_at__date__lte=date_to)
 
@@ -178,13 +205,15 @@ def inbox_feed(request, workspace_id):
         "current_view": view,
         "active_filters": {
             "platform": platforms,
-            "account": accounts,
+            # Strings, as the request carried them, so templates compare them
+            # against option values without caring that they were validated.
+            "account": [str(account_id) for account_id in accounts],
             "type": types,
             "status": statuses,
             "assigned": assigned,
             "sentiment": sentiments,
-            "date_from": date_from,
-            "date_to": date_to,
+            "date_from": date_from.isoformat() if date_from else "",
+            "date_to": date_to.isoformat() if date_to else "",
             "q": q,
         },
     }

@@ -64,3 +64,31 @@ def test_all_blank_filters_show_every_message(logged_in, workspace):
 
     assert "hello fb-1" in html
     assert "hello ig-1" in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "query",
+    ["account=not-a-uuid", "assigned=not-a-uuid", "date_from=yesterday", "date_to=2026-13-45"],
+)
+def test_a_malformed_filter_value_is_ignored_rather_than_a_server_error(logged_in, workspace, query):
+    """A stale bookmark or hand-edited URL used to reach the UUID/date columns and 500."""
+    _message(workspace, "facebook", "fb-1")
+
+    response = logged_in.get(f"/workspace/{workspace.id}/inbox/?{query}")
+
+    assert response.status_code == 200
+    assert "hello fb-1" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_a_valid_account_and_date_still_filter(logged_in, workspace):
+    kept = _message(workspace, "facebook", "fb-1")
+    _message(workspace, "instagram", "ig-1")
+    today = timezone.now().date().isoformat()
+
+    url = f"/workspace/{workspace.id}/inbox/?account={kept.social_account_id}&date_from={today}&date_to={today}"
+    html = logged_in.get(url).content.decode()
+
+    assert "hello fb-1" in html
+    assert "hello ig-1" not in html
