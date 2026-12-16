@@ -58,8 +58,7 @@
         <form hx-post="{% url 'inbox:send_reply' workspace_id=workspace.id message_id=message.id %}"
               hx-target="#inbox-thread"
               hx-swap="beforeend"
-              @htmx:after-request="if (!$event.detail.xhr.getResponseHeader('HX-Reply-Failed')) replyText = ''"
-              @htmx:after-settle="typeof inboxScrollConversationToLatest === 'function' && inboxScrollConversationToLatest()">
+              @htmx:after-request="if (!$event.detail.xhr.getResponseHeader('HX-Reply-Failed')) replyText = ''">
             {% csrf_token %}
             <textarea name="body"
                       x-model="replyText"
