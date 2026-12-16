@@ -14,12 +14,18 @@ Comments, mentions and reviews stay one row per message.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.db.models import Count, Exists, OuterRef, Q
 
 from .models import InboxMessage, InboxReply, InternalNote
 from .reply_policy import recipient_id
 
 DM = InboxMessage.MessageType.DM
+
+# A pause longer than this starts a new group of chat bubbles (with its own
+# timestamp) even when the same side keeps writing.
+DM_GROUP_GAP = timedelta(minutes=15)
 
 
 def collapse_dm_conversations(qs):
@@ -39,7 +45,7 @@ def collapse_dm_conversations(qs):
 
 
 def annotate_dm_conversations(messages, workspace) -> list:
-    """Set ``dm_thread_count`` and ``list_status_unread`` on feed rows.
+    """Set ``dm_thread_count``, ``dm_unread_count`` and ``list_status_unread`` on feed rows.
 
     One aggregate query for the whole page. Counts cover the full
     conversation, whatever the feed filters, matching the detail panel.
@@ -64,6 +70,7 @@ def annotate_dm_conversations(messages, workspace) -> list:
         key = (message.social_account_id, message.sender_handle) if message.message_type == DM else None
         total, unread = stats.get(key, (1, 0))
         message.dm_thread_count = total
+        message.dm_unread_count = unread
         # Surface unread in the list even if the newest row was already opened.
         message.list_status_unread = message.status == InboxMessage.Status.UNREAD or unread > 0
     return messages
@@ -129,6 +136,46 @@ def build_dm_conversation_thread(message: InboxMessage):
     thread += [("note", n, n.created_at) for n in notes]
     thread.sort(key=lambda x: x[2])
     return thread, draft_replies, inbound
+
+
+def _dm_thread_sender(kind, obj):
+    if kind == "inbound":
+        return (kind,)
+    return (kind, obj.author_id)
+
+
+def group_dm_thread(thread):
+    """Add a ``starts_group`` flag to each ``(kind, obj, timestamp)`` of a DM thread.
+
+    A group is a run of messages from one sender (the customer, or one team
+    member's replies or notes) without a pause longer than ``DM_GROUP_GAP``.
+    The panel shows a timestamp only where a group starts.
+    """
+    grouped = []
+    previous_sender = previous_at = None
+    for kind, obj, timestamp in thread:
+        sender = _dm_thread_sender(kind, obj)
+        starts_group = (
+            previous_at is None
+            or sender != previous_sender
+            or timestamp is None
+            or timestamp - previous_at > DM_GROUP_GAP
+        )
+        grouped.append((kind, obj, timestamp, starts_group))
+        previous_sender, previous_at = sender, timestamp
+    return grouped
+
+
+def dm_item_starts_group(message: InboxMessage, kind: str, obj) -> bool:
+    """Whether a reply/note just added to ``message``'s conversation starts a group.
+
+    For the single item the composer appends to an open thread.
+    """
+    thread, _, _ = build_dm_conversation_thread(message)
+    for item_kind, item, _, starts_group in group_dm_thread(thread):
+        if item_kind == kind and item.pk == obj.pk:
+            return starts_group
+    return True
 
 
 def sync_dm_thread_status(message: InboxMessage, status: str) -> int:

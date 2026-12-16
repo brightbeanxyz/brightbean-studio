@@ -1,4 +1,15 @@
 {% load humanize %}
+{% if dm_conversation %}
+{% if starts_group %}
+{% include "inbox/partials/_chat_time.html" with at=reply.sent_at %}
+<div class="text-right text-[11px] font-medium text-stone-400 pr-1 mb-0.5">{{ reply.author.get_short_name|default:reply.author.email }}</div>
+{% endif %}
+<div class="flex justify-end">
+    <div class="max-w-[75%] min-w-0 rounded-2xl {% if starts_group %}rounded-tr-md{% endif %} px-3.5 py-2 text-white" style="background: var(--primary);" title="{{ reply.sent_at|date:'N j, Y g:i A' }}">
+        <p class="text-[14px] leading-relaxed whitespace-pre-wrap break-words">{{ reply.body }}</p>
+    </div>
+</div>
+{% else %}
 <div class="flex gap-2.5 items-start">
     <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white flex-shrink-0" style="background: var(--primary);">
         {{ reply.author.email|make_list|first|upper }}
@@ -14,3 +25,4 @@
         </div>
     </div>
 </div>
+{% endif %}

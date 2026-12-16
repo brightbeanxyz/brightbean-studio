@@ -5,7 +5,8 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.inbox.models import InboxMessage, InboxReply
+from apps.inbox.conversations import annotate_dm_conversations, collapse_dm_conversations, group_dm_thread
+from apps.inbox.models import InboxMessage, InboxReply, InternalNote
 from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 
@@ -169,3 +170,115 @@ def test_bulk_resolve_resolves_the_whole_conversation(logged_in, inbox_workspace
     assert statuses == {"n": "resolved", "o": "resolved", "x": "unread"}
     html = response.content.decode()
     assert "body n" in html and "body o" not in html
+
+
+@pytest.mark.django_db
+def test_grouped_row_shows_how_many_messages_are_new(logged_in, inbox_workspace, inbox_account):
+    InboxMessage.objects.bulk_create(
+        [
+            _dm(inbox_account, "psid-1", "a-0", minutes_ago=0, status=UNREAD),
+            _dm(inbox_account, "psid-1", "a-1", minutes_ago=1, status=UNREAD),
+            _dm(inbox_account, "psid-1", "a-2", minutes_ago=2, status=InboxMessage.Status.OPEN),
+            _dm(inbox_account, "psid-2", "b-0", minutes_ago=3, status=InboxMessage.Status.OPEN),
+            _dm(inbox_account, "psid-2", "b-1", minutes_ago=4, status=InboxMessage.Status.OPEN),
+        ]
+    )
+
+    html = _feed(logged_in, inbox_workspace)
+
+    assert "3 msgs · 2 new" in html
+    # Nothing new in a fully read conversation: no "0 new".
+    assert "2 msgs</span>" in html
+    assert "0 new" not in html
+
+
+@pytest.mark.django_db
+def test_unread_counts_come_from_one_query_for_the_whole_page(
+    inbox_workspace, inbox_account, django_assert_num_queries
+):
+    rows = [
+        _dm(inbox_account, f"psid-{peer}", f"{peer}-{i}", minutes_ago=peer * 10 + i, status=UNREAD if i else "open")
+        for peer in range(5)
+        for i in range(3)
+    ]
+    InboxMessage.objects.bulk_create(rows)
+    page = list(collapse_dm_conversations(InboxMessage.objects.for_workspace(inbox_workspace.id)))
+    assert len(page) == 5
+
+    with django_assert_num_queries(1):
+        annotated = annotate_dm_conversations(page, inbox_workspace)
+
+    assert {(m.dm_thread_count, m.dm_unread_count) for m in annotated} == {(3, 2)}
+
+
+@pytest.mark.django_db
+def test_dm_thread_groups_by_sender_and_pause(user):
+    start = timezone.now()
+    customer = [InboxMessage(pk=i) for i in range(4)]
+    ours = InboxReply(author=user)
+    note = InternalNote(author=user)
+    thread = [
+        ("inbound", customer[0], start),
+        ("inbound", customer[1], start + timedelta(minutes=2)),
+        ("reply", ours, start + timedelta(minutes=3)),
+        ("note", note, start + timedelta(minutes=4)),
+        ("inbound", customer[2], start + timedelta(minutes=5)),
+        # Same sender, but after a long pause: a new group with its own time.
+        ("inbound", customer[3], start + timedelta(minutes=30)),
+    ]
+
+    assert [starts for *_, starts in group_dm_thread(thread)] == [True, False, True, True, True, True]
+
+
+@pytest.mark.django_db
+def test_conversation_panel_draws_chat_bubbles_with_grouped_timestamps(logged_in, inbox_workspace, inbox_account, user):
+    first = _dm(inbox_account, "psid-1", "one", minutes_ago=30)
+    second = _dm(inbox_account, "psid-1", "two", minutes_ago=29)
+    InboxMessage.objects.bulk_create([first, second])
+    InboxReply.objects.create(
+        inbox_message=second,
+        author=user,
+        body="our answer",
+        status=InboxReply.Status.SENT,
+        sent_at=timezone.now() - timedelta(minutes=28),
+    )
+    InternalNote.objects.create(inbox_message=second, author=user, body="team only")
+
+    html = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{first.id}/", HTTP_HX_REQUEST="true").content.decode()
+
+    # Customer group, our reply, the note: three groups, three timestamps.
+    assert html.count("data-chat-time") == 3
+    assert 'style="background: var(--primary);"' in html  # our reply in the accent colour
+    assert "Internal note ·" in html
+    assert html.index("body two") < html.index("our answer") < html.index("team only")
+
+
+@pytest.mark.django_db
+def test_note_added_to_a_dm_is_appended_as_a_bubble(logged_in, inbox_workspace, inbox_account):
+    message = _dm(inbox_account, "psid-1", "one", minutes_ago=1)
+    message.save()
+
+    html = logged_in.post(
+        f"/workspace/{inbox_workspace.id}/inbox/{message.id}/note/", {"body": "check the order"}, HTTP_HX_REQUEST="true"
+    ).content.decode()
+
+    assert "Internal note ·" in html and "check the order" in html
+    assert "data-chat-time" in html
+
+
+@pytest.mark.django_db
+def test_attachment_hint_starts_hidden(logged_in, inbox_workspace, inbox_account):
+    message = _dm(
+        inbox_account,
+        "psid-1",
+        "img",
+        minutes_ago=0,
+        extra={"sender_id": "psid-1", "attachments": [{"type": "image", "url": "https://cdn.example/a.jpg"}]},
+    )
+    message.save()
+
+    html = logged_in.get(
+        f"/workspace/{inbox_workspace.id}/inbox/{message.id}/", HTTP_HX_REQUEST="true"
+    ).content.decode()
+
+    assert "data-attachment-hint hidden" in html

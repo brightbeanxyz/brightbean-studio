@@ -24,7 +24,9 @@ from .conversations import (
     build_dm_conversation_thread,
     collapse_dm_conversations,
     dm_conversation_filter,
+    dm_item_starts_group,
     dm_thread_queryset,
+    group_dm_thread,
     sync_dm_thread_status,
 )
 from .forms import (
@@ -65,6 +67,7 @@ def _detail_context(workspace, message, *, actor=None):
         # account, plus our replies/notes on any of them. Replies, status and
         # assignment act on the newest message, whichever row was opened.
         thread, draft_replies, inbound = build_dm_conversation_thread(message)
+        thread = group_dm_thread(thread)
         message = inbound[-1] if inbound else message
     else:
         inbound = [message]
@@ -96,6 +99,17 @@ def _detail_context(workspace, message, *, actor=None):
         "dm_conversation": dm_conversation,
         "dm_inbound_count": len(inbound),
     }
+
+
+def _appended_item_context(message, kind, obj):
+    """Context for a reply/note the composer appends to the open thread.
+
+    In a DM conversation it is drawn as a chat bubble like the rest of the
+    thread, with a timestamp only if it starts a new group.
+    """
+    if message.message_type != InboxMessage.MessageType.DM:
+        return {"dm_conversation": False}
+    return {"dm_conversation": True, "starts_group": dm_item_starts_group(message, kind, obj)}
 
 
 def _get_workspace(request, workspace_id):
@@ -325,7 +339,12 @@ def send_reply(request, workspace_id, message_id):
         response["HX-Reply-Failed"] = "1"
         return response
 
-    context = {"reply": reply, "workspace": workspace, "message": message}
+    context = {
+        "reply": reply,
+        "workspace": workspace,
+        "message": message,
+        **_appended_item_context(message, "reply", reply),
+    }
     return render(request, "inbox/partials/_reply_item.html", context)
 
 
@@ -426,7 +445,12 @@ def add_note(request, workspace_id, message_id):
         body=form.cleaned_data["body"],
     )
 
-    context = {"note": note, "workspace": workspace, "message": message}
+    context = {
+        "note": note,
+        "workspace": workspace,
+        "message": message,
+        **_appended_item_context(message, "note", note),
+    }
     return render(request, "inbox/partials/_note_item.html", context)
 
 
