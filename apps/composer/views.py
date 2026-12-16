@@ -1655,6 +1655,11 @@ def transition_platform_post(request, workspace_id, post_id, platform_post_id):
     return JsonResponse({"ok": True, "status": pp.status, "platform_post_id": str(pp.id)})
 
 
+# Statuses whose per-platform media an autosave may write: not yet in review or
+# scheduled, so a change needs no re-approval or media check.
+_AUTOSAVE_MEDIA_STATUSES = frozenset({"draft", "changes_requested", "rejected"})
+
+
 @login_required
 @require_permission("create_posts")
 @require_POST
@@ -1729,10 +1734,19 @@ def autosave(request, workspace_id, post_id=None):
     selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
     _remove_deselected_platform_posts(request, post, selected_ids)
     for acc_id in selected_ids:
-        PlatformPost.objects.get_or_create(
+        pp, _created = PlatformPost.objects.get_or_create(
             post=post,
             social_account_id=acc_id,
         )
+        # A draft's own media is kept like its text, through the same panel
+        # marker as the full save. Rows further along wait for that save, which
+        # checks the media (scheduled) or the review (approved) first.
+        if pp.status in _AUTOSAVE_MEDIA_STATUSES:
+            override_assets = _posted_media_override(request, acc_id, workspace)
+            override_ids = [str(asset.id) for asset in override_assets or []] or None
+            if override_assets is not None and override_ids != pp.platform_specific_media:
+                pp.platform_specific_media = override_ids
+                pp.save(update_fields=["platform_specific_media", "updated_at"])
 
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.

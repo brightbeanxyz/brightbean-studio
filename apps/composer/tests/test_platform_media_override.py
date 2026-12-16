@@ -706,3 +706,63 @@ class ApprovalSurfaceMediaTests(PlatformMediaTestBase):
         body = response.content.decode()
         assert self.portrait.file.url in body
         assert "Instagram · own media" in body
+
+
+class AutosaveOverrideTests(PlatformMediaTestBase):
+    """Autosave keeps a draft's per-platform media, so reopening it after "Saved"
+    shows what was picked."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse(
+            "composer:autosave_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id}
+        )
+
+    def _autosave(self, **extra):
+        return self.client.post(
+            self.url,
+            {
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.instagram.id}",
+                **extra,
+            },
+        )
+
+    def test_draft_override_is_autosaved_and_cleared(self):
+        panel = {f"override_media_panel_{self.instagram.id}": "1"}
+        response = self._autosave(**panel, **{f"override_media_{self.instagram.id}": str(self.portrait.id)})
+        assert response.status_code == 200
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
+        self._autosave(**panel)
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media is None
+
+    def test_autosave_without_the_panel_leaves_the_override_alone(self):
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+        self._autosave()
+        self.ig_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media == [str(self.portrait.id)]
+
+    def test_autosave_leaves_scheduled_and_approved_rows_to_the_full_save(self):
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        self.fb_pp.status = PlatformPost.Status.APPROVED
+        self.fb_pp.save()
+        self._autosave(
+            **{
+                f"override_media_panel_{self.instagram.id}": "1",
+                f"override_media_{self.instagram.id}": str(self.portrait.id),
+                f"override_media_panel_{self.facebook.id}": "1",
+                f"override_media_{self.facebook.id}": str(self.portrait.id),
+            }
+        )
+        self.ig_pp.refresh_from_db()
+        self.fb_pp.refresh_from_db()
+        assert self.ig_pp.platform_specific_media is None
+        assert self.fb_pp.platform_specific_media is None
+        assert self.fb_pp.status == PlatformPost.Status.APPROVED
