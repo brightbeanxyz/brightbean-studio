@@ -14,8 +14,8 @@ ALLOWED_MIME_TYPES = {
         "image/webp",
         "image/gif",
         # HEIF/HEIC is what an iPhone shoots by default. Pillow reads it via
-        # pillow-heif (registered in MediaLibraryConfig.ready), and the web
-        # rendition is a WebP like any other image's.
+        # pillow-heif (registered in MediaLibraryConfig.ready), and processing
+        # replaces the stored file with a JPEG (see TRANSCODED_IMAGE_MIMES).
         "image/heic",
         "image/heif",
     ],
@@ -38,6 +38,12 @@ for file_type, mimes in ALLOWED_MIME_TYPES.items():
 ALL_ALLOWED_MIMES = set()
 for mimes in ALLOWED_MIME_TYPES.values():
     ALL_ALLOWED_MIMES.update(mimes)
+
+# Image formats that are stored and served as uploaded. HEIF/HEIC is accepted
+# into the media library but re-encoded as JPEG when it is processed, because
+# most browsers cannot display it and no platform we publish to accepts it.
+BROWSER_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+TRANSCODED_IMAGE_MIMES = frozenset({"image/heic", "image/heif"})
 
 ALLOWED_EXTENSIONS = {
     "image": ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"],
@@ -160,6 +166,15 @@ def sniff_mime(file_obj):
         # a .HEIC off an iPhone otherwise sniffs as video/mp4 and is stored as
         # a video, thumbnailed by ffmpeg and never openable by Pillow.
         brand = head[8:12]
+        # mif1/msf1 are generic HEIF-family brands that AVIF files use as their
+        # major brand too, naming "avif" only among the compatible brands that
+        # follow (size, "ftyp", major, minor version, then 4-byte brands).
+        # pillow-heif cannot decode AVIF, so that file has to be refused here
+        # rather than accepted as HEIF and failed later in processing.
+        box_end = min(int.from_bytes(head[:4], "big"), len(head))
+        compatible = {head[i : i + 4] for i in range(16, box_end - 3, 4)}
+        if brand in (b"mif1", b"msf1") and compatible & {b"avif", b"avis"}:
+            return None
         if brand in (b"heic", b"heix", b"heim", b"heis"):
             return "image/heic"
         if brand in (b"mif1", b"msf1", b"hevc", b"hevx", b"hevm", b"hevs"):
@@ -194,7 +209,10 @@ def image_upload_name(uploaded_file):
     "probe.html" and served back as a page on the app's origin.
     """
     sniffed = sniff_mime(uploaded_file)
-    if sniffed not in ALLOWED_MIME_TYPES["image"]:
+    # Avatars and logos are served to browsers exactly as uploaded, with no
+    # processing step in between, so only formats every browser can draw.
+    # HEIF is a media-library format only: processing turns it into a JPEG.
+    if sniffed not in BROWSER_IMAGE_MIMES:
         return None
     return storage_filename(uploaded_file.name, sniffed)
 

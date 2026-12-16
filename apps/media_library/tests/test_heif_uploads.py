@@ -13,7 +13,13 @@ from PIL import Image
 
 from apps.media_library.models import MediaAsset
 from apps.media_library.tasks import process_media_asset
-from apps.media_library.validators import ALL_ALLOWED_MIMES, sniff_mime, storage_filename, validate_file
+from apps.media_library.validators import (
+    ALL_ALLOWED_MIMES,
+    image_upload_name,
+    sniff_mime,
+    storage_filename,
+    validate_file,
+)
 
 
 class _Upload(io.BytesIO):
@@ -73,11 +79,21 @@ def test_a_heic_is_stored_under_its_own_extension():
     assert storage_filename("photo.jpg", "image/heif") == "photo.heif"
 
 
-@pytest.mark.django_db
-def test_a_heic_asset_gets_dimensions_and_a_thumbnail():
-    """Processing opens the file with Pillow, which reads HEIF only through pillow-heif."""
-    payload = _heic().getvalue()
-    asset = MediaAsset.objects.create(
+def test_an_avif_labelled_with_the_generic_heif_brand_is_still_refused():
+    """AVIF files often carry mif1 as major brand and avif only as a compatible one."""
+    head = b"\x00\x00\x00\x1cftyp" + b"mif1" + b"\x00\x00\x00\x00" + b"mif1avifmiaf" + b"\x00" * 4
+    assert sniff_mime(io.BytesIO(head)) is None
+
+
+def test_avatars_and_logos_do_not_accept_heic():
+    """They are served exactly as uploaded, and most browsers can't draw a HEIC."""
+    upload = _Upload(_heic().getvalue())
+    upload.name = "me.heic"
+    assert image_upload_name(upload) is None
+
+
+def _heic_asset(payload):
+    return MediaAsset.objects.create(
         filename="IMG_2932.HEIC",
         media_type=MediaAsset.MediaType.IMAGE,
         mime_type="image/heic",
@@ -85,9 +101,48 @@ def test_a_heic_asset_gets_dimensions_and_a_thumbnail():
         file_size=len(payload),
     )
 
+
+@pytest.mark.django_db
+def test_a_heic_asset_gets_dimensions_and_a_thumbnail():
+    """Processing opens the file with Pillow, which reads HEIF only through pillow-heif."""
+    asset = _heic_asset(_heic().getvalue())
+
     process_media_asset.now(str(asset.id))
 
     asset.refresh_from_db()
     assert asset.processing_status == MediaAsset.ProcessingStatus.COMPLETED
     assert (asset.width, asset.height) == (400, 200)
     assert asset.thumbnail
+
+
+@pytest.mark.django_db
+def test_a_heic_asset_is_stored_as_a_jpeg_after_processing():
+    """The publisher sends the stored file's URL, and platforms don't take HEIC."""
+    asset = _heic_asset(_heic().getvalue())
+    original = asset.file.name
+
+    process_media_asset.now(str(asset.id))
+
+    asset.refresh_from_db()
+    assert asset.mime_type == "image/jpeg"
+    assert asset.filename == "IMG_2932.jpg"
+    assert asset.file.name.endswith(".jpg")
+    with asset.file.open("rb") as stored:
+        data = stored.read()
+    assert data.startswith(b"\xff\xd8\xff")
+    assert asset.file_size == len(data)
+    assert not asset.file.storage.exists(original)
+
+
+@pytest.mark.django_db
+def test_a_heic_with_transparency_is_flattened_on_white():
+    buffer = io.BytesIO()
+    Image.new("RGBA", (64, 64), (0, 0, 0, 0)).save(buffer, format="HEIF")
+    asset = _heic_asset(buffer.getvalue())
+
+    process_media_asset.now(str(asset.id))
+
+    asset.refresh_from_db()
+    with asset.file.open("rb") as stored, Image.open(stored) as img:
+        assert img.mode == "RGB"
+        assert img.getpixel((32, 32)) == (255, 255, 255)
