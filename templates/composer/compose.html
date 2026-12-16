@@ -2153,6 +2153,8 @@ function composerApp() {
         framePickerAccId: null,
         framePickerMode: 'upload',
         videoCoverPreview: {},
+        // Asset id of the lone video the chosen cover offsets point into.
+        coverVideoAssetId: null,
         frameAssetId: null,
         frameVideoUrl: '',
         frameVideoCors: false,
@@ -2319,6 +2321,21 @@ function composerApp() {
                 this.hasMediaAttached = thumbs.length > 0;
                 this.hasVideoAttached = videoCount > 0;
                 this.hasSingleVideoAttached = thumbs.length === 1 && videoCount === 1;
+                // A cover is a millisecond offset into one particular video.
+                // Removing the video only disables the cover inputs, and the
+                // offset stays in platformExtras, so a different video attached
+                // next would be published with the old offset (and the old
+                // frame shown as its preview). Forget every cover once the lone
+                // video is a different asset; the same video coming back keeps
+                // it. Upload placeholders carry no asset id and are skipped.
+                const video = this.hasSingleVideoAttached ? thumbs[0].querySelector('video') : null;
+                const assetId = video ? (video.dataset.assetId || null) : null;
+                if (assetId) {
+                    if (this.coverVideoAssetId && this.coverVideoAssetId !== assetId) {
+                        Object.keys(this.platformExtras).forEach((accId) => this.clearVideoCover(accId));
+                    }
+                    this.coverVideoAssetId = assetId;
+                }
             };
             this.$nextTick(syncVideoAttached);
             document.body.addEventListener('previewUpdate', syncVideoAttached);
