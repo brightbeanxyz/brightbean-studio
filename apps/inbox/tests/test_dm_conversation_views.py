@@ -1,12 +1,16 @@
 """DM conversations in the inbox feed, detail panel and bulk actions."""
 
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
 
 from apps.inbox.conversations import annotate_dm_conversations, collapse_dm_conversations, group_dm_thread
 from apps.inbox.models import InboxMessage, InboxReply, InternalNote
+from apps.inbox.tasks import InboxSyncEngine
+from apps.inbox.webhooks import _handle_facebook_messaging
 from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 
@@ -352,3 +356,39 @@ def test_feed_and_panel_pick_the_same_message_on_a_timestamp_tie(logged_in, inbo
 
     panel = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{rows[0].id}/", HTTP_HX_REQUEST="true")
     assert f"/inbox/{newest.id}/reply/" in panel.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["webhook", "poll"])
+def test_new_dm_inherits_the_conversations_assignee(inbox_account, user, path):
+    assigned = _dm(inbox_account, "psid-1", "old", minutes_ago=5)
+    assigned.assigned_to = user
+    assigned.save()
+    stamp = timezone.now()
+
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify:
+        if path == "webhook":
+            _handle_facebook_messaging(
+                inbox_account,
+                {
+                    "sender": {"id": "psid-1"},
+                    "timestamp": int(stamp.timestamp() * 1000),
+                    "message": {"mid": "new", "text": "again"},
+                },
+            )
+        else:
+            poll = SimpleNamespace(
+                platform_message_id="new",
+                sender_name="Customer",
+                sender_id="psid-1",
+                text="again",
+                message_type="dm",
+                timestamp=stamp,
+                extra={"sender_id": "psid-1", "attachments": []},
+            )
+            InboxSyncEngine()._upsert_message(inbox_account, poll)
+
+    new = InboxMessage.objects.get(platform_message_id="new")
+    assert new.assigned_to == user
+    # The assignee is the one told about it, not the managers.
+    assert notify.call_args.args[0].assigned_to == user

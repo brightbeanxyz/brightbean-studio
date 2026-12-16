@@ -198,6 +198,27 @@ def dm_item_starts_group(message: InboxMessage, kind: str, obj) -> bool:
     return True
 
 
+def inherit_dm_assignee(message: InboxMessage) -> None:
+    """Give a newly ingested DM the assignee of the conversation it joins.
+
+    Assignment is stored per row, so without this the customer's next message
+    arrives unassigned, becomes the conversation's newest row and silently
+    unassigns the chat. Call it before notifying, so the assignee is told.
+    """
+    if not dm_peer_id(message):
+        return
+    assignee_id = (
+        dm_thread_queryset(message)
+        .exclude(pk=message.pk)
+        .order_by("-received_at", "-pk")
+        .values_list("assigned_to_id", flat=True)
+        .first()
+    )
+    if assignee_id:
+        message.assigned_to_id = assignee_id
+        message.save(update_fields=["assigned_to"])
+
+
 def sync_dm_thread_status(message: InboxMessage, status: str) -> int:
     """Apply status to every DM in the conversation. Returns rows updated."""
     if message.message_type != DM:

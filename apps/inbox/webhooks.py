@@ -17,6 +17,7 @@ from apps.credentials.models import resolve_app_secret, resolve_app_secrets
 from apps.social_accounts.models import SocialAccount
 from providers.meta_messaging import message_timestamp, normalize_attachments
 
+from .conversations import inherit_dm_assignee
 from .models import InboxMessage
 from .sentiment import analyze_sentiment
 
@@ -489,6 +490,7 @@ def _create_if_new(
     if created:
         from .tasks import InboxSyncEngine
 
+        inherit_dm_assignee(obj)
         InboxSyncEngine()._notify_new_message(obj)
 
 
