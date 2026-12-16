@@ -448,6 +448,30 @@ class OverrideAssetDeletionTests(PlatformMediaTestBase):
         assert [ref["id"] for ref in ctx.exception.referencing_posts] == [str(self.post.id)]
         assert MediaAsset.objects.filter(pk=self.portrait.pk).exists()
 
+    def test_legacy_asset_without_organization_is_protected(self):
+        """Workspace assets from before the organization field may have none; the
+        picker and publisher still accept them, so deletion must still see them."""
+        from apps.media_library.services import ProtectedAssetError, delete_asset
+
+        MediaAsset.objects.filter(pk=self.portrait.pk).update(organization=None)
+        self.portrait.refresh_from_db()
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        assert self.ig_pp.effective_media_assets() == [self.portrait]
+        with self.assertRaises(ProtectedAssetError):
+            delete_asset(self.portrait)
+
+    def test_shared_asset_in_scheduled_override_is_protected(self):
+        from apps.media_library.services import ProtectedAssetError, delete_asset
+
+        shared = self._asset("shared.jpg", shared=True)
+        self.ig_pp.platform_specific_media = [str(shared.id)]
+        self.ig_pp.status = PlatformPost.Status.SCHEDULED
+        self.ig_pp.save()
+        with self.assertRaises(ProtectedAssetError):
+            delete_asset(shared)
+
     def test_asset_in_draft_override_can_be_deleted(self):
         from apps.media_library.services import delete_asset
 
