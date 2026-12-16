@@ -5,6 +5,8 @@
  * saving a draft) or appends a sent reply to it, scroll it to the bottom.
  * Media that finishes loading afterwards grows the thread, so keep it pinned
  * to the bottom until the person scrolls it themselves.
+ *
+ * It also reveals the hint under an attachment whose media failed to load.
  */
 (function () {
     'use strict';
@@ -37,6 +39,35 @@
         if (scroller && scroller.dataset.pinned) scroller.scrollTop = scroller.scrollHeight;
     }, true);
 
+    /* Attachment media from the platform CDN expires. Show the "open it in
+     * the app" hint only for media that failed to load. error does not bubble
+     * either, and the CSP blocks inline onerror handlers. */
+    function revealHint(media) {
+        var box = media.closest('[data-inbox-attachment]');
+        var hint = box && box.querySelector('[data-attachment-hint]');
+        if (!hint || !hint.hidden) return;
+        hint.hidden = false;
+        var scroller = media.closest('#' + SCROLLER);
+        if (scroller && scroller.dataset.pinned) scroller.scrollTop = scroller.scrollHeight;
+    }
+
+    document.addEventListener('error', function (evt) {
+        var el = evt.target;
+        if (!el || typeof el.matches !== 'function' || !el.matches('img, video, audio')) return;
+        revealHint(el);
+    }, true);
+
+    /* Media that failed before this script ran (full page load) fired its
+     * error event unheard; find those by their state instead. */
+    function revealFailedHints(root) {
+        var media = (root || document).querySelectorAll('[data-inbox-attachment] img, [data-inbox-attachment] video, [data-inbox-attachment] audio');
+        for (var i = 0; i < media.length; i++) {
+            var el = media[i];
+            var failed = el.tagName === 'IMG' ? el.complete && el.naturalWidth === 0 : el.error !== null;
+            if (failed) revealHint(el);
+        }
+    }
+
     function release(evt) {
         var el = evt.target;
         if (!el || typeof el.closest !== 'function') return;
@@ -47,9 +78,14 @@
         document.addEventListener(type, release, { passive: true, capture: true });
     });
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', pinCurrent);
-    } else {
+    function init() {
+        revealFailedHints();
         pinCurrent();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
     }
 })();
