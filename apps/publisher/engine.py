@@ -552,6 +552,9 @@ class PublishEngine:
             return
         if not platform_post.effective_first_comment:
             return
+        if self._published_as_story(platform_post):
+            # Stories take no comments; queueing one would only fail later.
+            return
         if platform_post.first_comment_status in (
             PlatformPost.FirstCommentStatus.PENDING,
             PlatformPost.FirstCommentStatus.POSTED,
@@ -566,6 +569,25 @@ class PublishEngine:
         _post_first_comment_task(str(platform_post.id), schedule=delay)
         PlatformPost.objects.filter(pk=platform_post.pk).update(
             first_comment_status=PlatformPost.FirstCommentStatus.PENDING
+        )
+
+    @staticmethod
+    def _published_as_story(platform_post) -> bool:
+        """Whether this row went out as a Story, by the rule publishing used.
+
+        The hint alone is not enough: it can outlive the single attachment it
+        was chosen for (see ``_hint_matches_media``), and publishing then drops
+        it and posts a carousel or feed post, which does take a comment.
+        """
+        if (platform_post.platform_extra or {}).get("post_type") != PostType.STORY.value:
+            return False
+        media_types = list(
+            platform_post.post.media_attachments.exclude(media_asset__file="")
+            .order_by("position")
+            .values_list("media_asset__media_type", flat=True)[:2]
+        )
+        return PublishEngine._hint_matches_media(
+            PostType.STORY, len(media_types), media_types[0] if media_types else None
         )
 
     def _publish_platform_post(self, platform_post, media_cache=None):
@@ -936,6 +958,9 @@ class PublishEngine:
         if hint is PostType.VIDEO:
             # _publish_video posts media_urls[0] to the video endpoint as-is.
             return first_media_type == "video"
+        if hint is PostType.STORY:
+            # A Story container takes exactly one image or video.
+            return media_count == 1 and first_media_type in ("image", "video")
         return True
 
     @staticmethod

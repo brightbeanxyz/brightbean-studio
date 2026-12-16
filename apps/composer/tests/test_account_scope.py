@@ -785,6 +785,41 @@ class InstagramSettingsTests(AccountScopeTestsBase):
         fields.update({f"instagram_{key}_{account_id}": value for key, value in instagram_fields.items()})
         return self._payload(selected_accounts=account_id, account_scope=account_id, **fields)
 
+    def test_story_choice_and_the_other_settings_save_together(self):
+        """One Instagram panel, one save branch: the Story select (#243) and
+        the disclosure/cover/collaborators (#211) used to be two ``elif``
+        branches, so whichever came first silently swallowed the other."""
+        response = self.client.post(
+            self.save_url,
+            data=self._instagram_payload(
+                post_type="story", is_ai_generated="true", video_cover_timestamp_ms="1500", collaborators="alpha"
+            ),
+        )
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(
+            self.instagram_pp.platform_extra,
+            {
+                "post_type": "story",
+                "is_ai_generated": True,
+                "video_cover_timestamp_ms": 1500,
+                "collaborators": ["alpha"],
+            },
+        )
+
+    def test_switching_back_to_feed_clears_only_the_story_hint(self):
+        self.instagram_pp.platform_extra = {"post_type": "story", "is_ai_generated": True}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+
+        response = self.client.post(
+            self.save_url, data=self._instagram_payload(post_type="feed", is_ai_generated="true")
+        )
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra, {"is_ai_generated": True})
+
     def test_ai_disclosure_and_cover_round_trip_into_platform_extra(self):
         response = self.client.post(
             self.save_url,

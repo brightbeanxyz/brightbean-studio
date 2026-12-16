@@ -362,8 +362,8 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
         elif account.platform in ("instagram", "instagram_login") and f"instagram_panel_{acc_id}" in request.POST:
             # Gated on the panel's hidden marker, like Facebook's: only a form
             # that rendered these controls may change what they control, so a
-            # non-composer save never wipes the disclosure, the cover or the
-            # collaborators.
+            # non-composer save never wipes the Story choice, the disclosure,
+            # the cover or the collaborators.
             extra = {**(pp.platform_extra or {})}
             # Meta requires the AI disclosure for realistic AI-made video or
             # audio. Store it only when on: off is Instagram's default.
@@ -376,6 +376,18 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
             # offset pointing into a different clip. Parsed with int() for the
             # same reason as TikTok's: isdigit() accepts digits int() rejects.
             media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
+            # Story: same contract as the Facebook Reel selector. Recorded only
+            # while exactly one image or video is attached; otherwise (feed, or a
+            # stale choice after the media changed) a Story hint is cleared, so
+            # the post resolves from its media as a feed post, Reel or carousel.
+            # The composer only offers Story, so it leaves any other hint (a
+            # "reel" set through the API) alone.
+            instagram_post_type = request.POST.get(f"instagram_post_type_{acc_id}", "").strip()
+            has_exactly_one_visual = len(media_types) == 1 and media_types[0] in ("image", "video")
+            if instagram_post_type == "story" and has_exactly_one_visual:
+                extra["post_type"] = "story"
+            elif extra.get("post_type") == "story":
+                extra.pop("post_type")
             cover_ms = request.POST.get(f"instagram_video_cover_timestamp_ms_{acc_id}", "").strip()
             try:
                 cover_ms_val = int(cover_ms) if cover_ms else -1
