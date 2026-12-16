@@ -1026,9 +1026,40 @@ def _transition_post_children(post, target, *, allow_via_draft=True, only=None):
     return moved, skipped
 
 
+# Instagram settings that change what goes out as much as the caption does: a
+# feed post turned Story, an invited co-author, the AI label, the Reel cover.
+_INSTAGRAM_REVIEWED_SETTINGS = ("post_type", "collaborators", "is_ai_generated", "video_cover_timestamp_ms")
+
+
 def _base_content_snapshot(post):
-    """Reviewable base content used to detect edits to an approved post."""
-    return (post.title, post.caption, post.first_comment, tuple(post.tags or []))
+    """Reviewable content used to detect edits to an approved post.
+
+    The shared text, plus each Instagram row's reviewed settings keyed by row.
+    Compare snapshots with ``_reviewable_content_changed``, not ``!=``.
+    """
+    instagram = {
+        pp_id: tuple((key, (extra or {}).get(key)) for key in _INSTAGRAM_REVIEWED_SETTINGS)
+        for pp_id, extra in post.platform_posts.filter(
+            social_account__platform__in=("instagram", "instagram_login")
+        ).values_list("id", "platform_extra")
+    }
+    return (post.title, post.caption, post.first_comment, tuple(post.tags or [])), instagram
+
+
+def _reviewable_content_changed(post, orig):
+    """Whether ``post`` no longer matches the ``_base_content_snapshot`` ``orig``.
+
+    Instagram settings count only on rows that existed when ``orig`` was taken:
+    adding or removing a channel is not an edit to what was approved, as it
+    isn't for the text either.
+    """
+    if orig is None:
+        return False
+    orig_text, orig_instagram = orig
+    text, instagram = _base_content_snapshot(post)
+    if text != orig_text:
+        return True
+    return any(pp_id in instagram and instagram[pp_id] != settings for pp_id, settings in orig_instagram.items())
 
 
 def _revert_approved_to_review(post):
@@ -1385,7 +1416,7 @@ def save_post(request, workspace_id, post_id=None):
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
     # Only ``approved`` children are reverted; anything else is a no-op.
-    content_changed = _orig_content is not None and _base_content_snapshot(post) != _orig_content
+    content_changed = _reviewable_content_changed(post, _orig_content)
     reverted_ids = {str(pp.id) for pp in _revert_approved_to_review(post)} if content_changed else set()
 
     # Move existing children to the requested target state (no-op for save_draft —
@@ -1651,7 +1682,7 @@ def autosave(request, workspace_id, post_id=None):
 
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.
-    if orig_content is not None and _base_content_snapshot(post) != orig_content:
+    if _reviewable_content_changed(post, orig_content):
         _revert_approved_to_review(post)
 
     return HttpResponse(
