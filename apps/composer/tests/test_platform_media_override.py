@@ -634,3 +634,75 @@ class ScheduledOverrideEditTests(PlatformMediaTestBase):
         assert response.status_code in (200, 302), response.content[:300]
         self.tt_pp.refresh_from_db()
         assert self.tt_pp.platform_specific_media == [str(other.id)]
+
+
+class ApprovalSurfaceMediaTests(PlatformMediaTestBase):
+    """Reviewers (team and client) see the media each channel will publish."""
+
+    def setUp(self):
+        super().setUp()
+        self.ig_pp.platform_specific_media = [str(self.portrait.id)]
+        self.ig_pp.save()
+
+    def test_groups_channels_by_the_media_they_publish(self):
+        from apps.composer.services import annotate_channel_media
+
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        groups = {g["channels"]: (g["own"], g["assets"]) for g in post.channel_media}
+        assert groups == {"Facebook": (False, [self.square]), "Instagram": (True, [self.portrait])}
+        assert post.lead_media_asset == self.square
+
+    def test_post_without_overrides_keeps_the_plain_view(self):
+        from apps.composer.services import annotate_channel_media
+
+        self.ig_pp.platform_specific_media = None
+        self.ig_pp.save()
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        assert post.channel_media is None
+
+    def test_override_only_post_leads_with_the_channels_media(self):
+        from apps.composer.services import annotate_channel_media
+
+        PostMedia.objects.filter(post=self.post).delete()
+        post = Post.objects.prefetch_related("platform_posts__social_account", "media_attachments__media_asset").get(
+            pk=self.post.pk
+        )
+        annotate_channel_media([post], self.workspace)
+        assert post.lead_media_asset == self.portrait
+        groups = {g["channels"]: g["assets"] for g in post.channel_media}
+        assert groups == {"Facebook": [], "Instagram": [self.portrait]}
+
+    def test_team_approval_row_shows_each_channels_media(self):
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.PENDING_REVIEW)
+        response = self.client.get(
+            reverse("calendar:publish_tab_approvals", kwargs={"workspace_id": self.workspace.id})
+        )
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert self.portrait.file.url in body
+        assert "Instagram · own media" in body
+
+    def test_client_approval_card_shows_each_channels_media(self):
+        client_user = User.objects.create_user(
+            email="client@example.com", password="testpass123", tos_accepted_at=timezone.now()
+        )
+        WorkspaceMembership.objects.create(
+            user=client_user, workspace=self.workspace, workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT
+        )
+        PlatformPost.objects.filter(post=self.post).update(status=PlatformPost.Status.PENDING_CLIENT)
+        self.client.force_login(client_user)
+        session = self.client.session
+        session["is_portal_session"] = True
+        session["portal_workspace_id"] = str(self.workspace.id)
+        session.save()
+        response = self.client.get(reverse("client_portal:approval_queue"))
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert self.portrait.file.url in body
+        assert "Instagram · own media" in body
