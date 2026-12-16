@@ -666,10 +666,13 @@
                             </div>
                             {% comment %}
                             The chips post as one comma-separated field, the shape the text
-                            field had, so the server parses and validates it unchanged.
+                            field had, so the server parses and validates it unchanged. Text
+                            still in the input (a name refused as malformed or over the limit)
+                            is posted too, so the save is refused rather than quietly going
+                            ahead without that collaborator.
                             {% endcomment %}
                             <input type="hidden" x-ref="value" :name="'instagram_collaborators_' + accId"
-                                   :value="names.join(', ')"
+                                   :value="submittedValue()"
                                    :disabled="!isInstagramAccount(accId)">
                             <div class="flex flex-wrap items-center gap-1.5 w-full min-h-[38px] px-2 py-1.5 rounded-lg border bg-white cursor-text transition-all focus-within:ring-2"
                                  :class="error ? 'border-red-300 focus-within:border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-orange-500 focus-within:ring-orange-100'"
@@ -2273,7 +2276,11 @@ function instagramCollaboratorsField(initial) {
         // The keyboard save submits before Alpine re-renders the :value
         // binding, so the hidden field is written directly as well.
         syncValue() {
-            this.$refs.value.value = this.names.join(', ');
+            this.$refs.value.value = this.submittedValue();
+        },
+        submittedValue() {
+            const pending = this.draft.trim();
+            return (pending ? [...this.names, pending] : this.names).join(', ');
         },
     };
 }

@@ -982,3 +982,13 @@ class InstagramSettingsTests(AccountScopeTestsBase):
 
         self.assertIn(":name=\"'instagram_collaborators_' + accId\"", html)
         self.assertIn('"collaborators": ["alpha", "beta"]', html)
+
+    def test_the_composer_posts_text_left_in_the_collaborator_input(self):
+        """A name the chip field refused stays in its input. It must still be
+        submitted, so the save above refuses it instead of scheduling the post
+        without that collaborator."""
+        html = self.client.get(reverse("composer:compose", kwargs={"workspace_id": self.workspace.id})).content.decode()
+
+        self.assertIn(':value="submittedValue()"', html)
+        self.assertIn("(pending ? [...this.names, pending] : this.names).join(', ')", html)
+        self.assertIn("this.$refs.value.value = this.submittedValue();", html)
