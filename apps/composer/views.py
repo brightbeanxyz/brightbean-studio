@@ -265,7 +265,11 @@ def _preview_media_item(asset):
     item = {
         "id": str(asset.id),
         "url": asset.file.url if asset.file else "",
-        "thumb_url": asset.thumbnail.url if asset.thumbnail else (asset.file.url if asset.file else ""),
+        # A video's own file can't stand in for its thumbnail in an <img>:
+        # leave it blank so the composer draws a <video> frame instead.
+        "thumb_url": asset.thumbnail.url
+        if asset.thumbnail
+        else ("" if asset.is_video or not asset.file else asset.file.url),
         "is_video": asset.is_video,
         "filename": asset.filename,
         "width": asset.width or 0,

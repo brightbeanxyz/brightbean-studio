@@ -21,7 +21,7 @@ from apps.composer.services import (
     platform_post_media_types,
     require_publishable,
 )
-from apps.composer.views import _validate_required_media
+from apps.composer.views import _preview_media_item, _validate_required_media
 from apps.media_library.models import MediaAsset
 from apps.members.models import OrgMembership, WorkspaceMembership
 from apps.organizations.models import Organization
@@ -291,6 +291,21 @@ class OverrideEndpointsTests(PlatformMediaTestBase):
         assert response.status_code == 200
         assert "portrait.jpg" in body and "clip.mp4" in body
         assert "override-media-selected" in body
+
+    def test_a_video_without_a_thumbnail_offers_no_image_url_for_its_tile(self):
+        """The chosen tile draws ``<img :src="thumb_url">`` unless thumb_url is
+        blank, so a video's .mp4 must not stand in for its thumbnail (it
+        rendered as a broken image); a blank one makes the tile use <video>."""
+        clip = self._asset("clip.mp4", media_type=MediaAsset.MediaType.VIDEO)
+        response = self.client.get(
+            reverse("composer:override_media_picker", kwargs={"workspace_id": self.workspace.id})
+        )
+        body = response.content.decode()
+        assert f"id: '{clip.id}'" in body
+        tile = body.split(f"id: '{clip.id}'", 1)[1].split("})", 1)[0]
+        assert "thumb_url: ''" in tile
+        assert _preview_media_item(clip)["thumb_url"] == ""
+        assert _preview_media_item(self.square)["thumb_url"].endswith("square.jpg")
 
     def test_upload_rejects_non_media_files(self):
         response = self.client.post(
