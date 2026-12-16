@@ -81,16 +81,23 @@ class LinkedInCompanyProvider(LinkedInProvider):
             raise APIError(
                 f"LinkedIn post {post_urn} is not a Company Page post",
                 platform=self.platform_name,
+                # The post's author will not change between attempts.
+                retryable=False,
             )
         return author
 
     # The unversioned v2 comments endpoint: the versioned /rest/ one also needs
     # the Community Management API product (403 partnerApiSocialActions.CREATE),
     # while this one accepts w_organization_social alone.
-    def _comment(self, access_token: str, post_urn: str, body: dict) -> tuple[str, dict]:
+    #
+    # ``target`` is the socialActions edge the comment is created on: the post
+    # for a top-level comment, the parent comment for a reply (LinkedIn's
+    # Comments API nests a reply on its parent's edge, with ``object`` still
+    # naming the post).
+    def _comment(self, access_token: str, post_urn: str, body: dict, *, target: str = "") -> tuple[str, dict]:
         resp = self._request(
             "POST",
-            f"{API_BASE}/v2/socialActions/{_encode_urn(post_urn)}/comments",
+            f"{API_BASE}/v2/socialActions/{_encode_urn(target or post_urn)}/comments",
             access_token=access_token,
             headers={"X-Restli-Protocol-Version": "2.0.0"},
             json={"actor": self._page_actor(access_token, post_urn), "object": post_urn, **body},
@@ -121,5 +128,7 @@ class LinkedInCompanyProvider(LinkedInProvider):
             access_token,
             post_urn,
             {"message": {"text": text}, "parentComment": message_id},
+            # A bare numeric id is not an addressable edge; the post's is.
+            target=message_id if message_id.startswith("urn:li:comment:") else "",
         )
         return ReplyResult(platform_message_id=urn, extra=data)

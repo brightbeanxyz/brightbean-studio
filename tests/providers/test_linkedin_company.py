@@ -1,6 +1,7 @@
 """Tests for LinkedInCompanyProvider."""
 
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 
@@ -192,10 +193,14 @@ class TestCompanyPageComments:
     def test_a_member_post_is_refused_before_commenting(self, mock_request):
         mock_request.return_value = _make_response({"author": "urn:li:person:abc"})
 
-        with pytest.raises(APIError):
+        with pytest.raises(APIError) as excinfo:
             LinkedInCompanyProvider().publish_comment("token-xyz", POST_URN, "Read the guide")
 
         assert mock_request.call_count == 1
+        # The post's author will not change on a retry; without this the
+        # first-comment engine treats a status-less APIError as transient and
+        # schedules its whole retry ladder to fail identically.
+        assert excinfo.value.retryable is False
 
     @patch.object(LinkedInCompanyProvider, "_request")
     def test_a_reply_is_threaded_under_its_comment_as_the_page(self, mock_request):
@@ -217,6 +222,27 @@ class TestCompanyPageComments:
             "message": {"text": "Thanks!"},
             "parentComment": parent,
         }
+        # LinkedIn's Comments API creates a nested comment on the parent
+        # comment's own socialActions edge, not on the post's.
+        assert mock_request.call_args.args[:2] == (
+            "POST",
+            f"https://api.linkedin.com/v2/socialActions/{quote(parent, safe='')}/comments",
+        )
+        # The author lookup still reads the post, not the comment.
+        assert mock_request.call_args_list[0].args[1] == f"https://api.linkedin.com/rest/posts/{POST_PATH}"
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_reply_to_a_bare_comment_id_falls_back_to_the_post_edge(self, mock_request):
+        mock_request.side_effect = [
+            _make_response({"author": PAGE_URN}),
+            _comment_response("urn:li:comment:(x,2)"),
+        ]
+
+        LinkedInCompanyProvider().reply_to_message(
+            "token-xyz", "7400000000000000001", "Thanks!", extra={"post_urn": POST_URN}
+        )
+
+        assert mock_request.call_args.args[1] == f"https://api.linkedin.com/v2/socialActions/{POST_PATH}/comments"
 
     @patch.object(LinkedInCompanyProvider, "_request")
     def test_a_reply_without_its_post_is_refused(self, mock_request):
