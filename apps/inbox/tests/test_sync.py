@@ -1127,3 +1127,79 @@ def test_deep_sweep_resumes_and_uses_start_as_next_baseline(workspace):
     assert provider.get_messages.call_args_list[1].kwargs["page_token"] == "page-51"
     assert account.inbox_last_deep_sweep_at == sweep_started_at
     assert account.inbox_deep_sweep_cursor == ""
+
+
+def _linkedin_comment(comment_id, *, minutes_ago=0, text="Great post"):
+    return SimpleNamespace(
+        platform_message_id=comment_id,
+        sender_name="Customer",
+        sender_id="urn:li:person:customer",
+        text=text,
+        message_type=InboxMessage.MessageType.COMMENT,
+        timestamp=timezone.now() - timedelta(minutes=minutes_ago),
+        extra={"post_urn": "urn:li:share:555", "comment_urn": comment_id},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("platform", ["linkedin_personal", "linkedin_company"])
+def test_a_linkedin_comment_stored_under_its_numeric_id_is_rekeyed_not_duplicated(workspace, user, platform):
+    """Comments imported before the poll keyed on the comment URN keep their row.
+
+    Matching the URN alone would create a second, unread copy and leave the
+    replies, status and assignment on the old row.
+    """
+    account = SocialAccount.objects.create(
+        workspace=workspace,
+        platform=platform,
+        account_platform_id="98765",
+        account_name="LinkedIn Rekey Test",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+    )
+    old = InboxMessage.objects.create(
+        workspace=workspace,
+        social_account=account,
+        platform_message_id="7400000000000000001",
+        sender_name="Customer",
+        body="Great post",
+        message_type=InboxMessage.MessageType.COMMENT,
+        received_at=timezone.now() - timedelta(days=2),
+        status=InboxMessage.Status.RESOLVED,
+        assigned_to=user,
+        extra={"post_urn": "urn:li:share:555", "comment_urn": "7400000000000000001"},
+    )
+    urn = "urn:li:comment:(urn:li:activity:999,7400000000000000001)"
+
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
+        InboxSyncEngine()._upsert_message(account, _linkedin_comment(urn, minutes_ago=2 * 24 * 60))
+
+    rows = InboxMessage.objects.filter(social_account=account)
+    assert list(rows.values_list("id", flat=True)) == [old.id]
+    old.refresh_from_db()
+    assert old.platform_message_id == urn
+    assert old.extra["comment_urn"] == urn
+    assert old.status == InboxMessage.Status.RESOLVED
+    assert old.assigned_to == user
+    notify_new.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_numeric_ids_are_only_rekeyed_for_linkedin(workspace, connected_account):
+    """Another platform's message whose id happens to be that number is not touched."""
+    InboxMessage.objects.create(
+        workspace=workspace,
+        social_account=connected_account,
+        platform_message_id="7400000000000000001",
+        sender_name="Sender",
+        body="hello",
+        message_type=InboxMessage.MessageType.COMMENT,
+        received_at=timezone.now(),
+    )
+
+    InboxSyncEngine()._upsert_message(
+        connected_account, _linkedin_comment("urn:li:comment:(urn:li:activity:9,7400000000000000001)")
+    )
+
+    assert sorted(
+        InboxMessage.objects.filter(social_account=connected_account).values_list("platform_message_id", flat=True)
+    ) == ["7400000000000000001", "urn:li:comment:(urn:li:activity:9,7400000000000000001)"]

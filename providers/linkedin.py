@@ -53,6 +53,17 @@ LINKEDIN_HEADERS = {
 }
 
 
+def _comment_urn(comment: dict) -> str:
+    """A comment's URN from its thread (``object``) and ``id``; the bare id if either is missing.
+
+    LinkedIn: "An accurate key for a comment can always be constructed from the
+    comment's ``object`` field ... and its ID."
+    """
+    comment_id = str(comment.get("id", ""))
+    thread = comment.get("object", "")
+    return f"urn:li:comment:({thread},{comment_id})" if thread and comment_id else comment_id
+
+
 def _encode_urn(urn: str) -> str:
     """Percent-encode a LinkedIn URN for use as a URL path segment.
 
@@ -606,10 +617,12 @@ class LinkedInProvider(SocialProvider):
                     if actor_urn in own_actors:
                         continue
                     # The versioned /rest endpoint names the URN ``commentUrn`` and
-                    # has no ``$URN``; /v2 has ``$URN``. ``id`` is the bare number,
-                    # which is neither a stable match for the other endpoint nor a
-                    # valid ``parentComment`` for a reply, so it is the last resort.
-                    comment_urn = comment.get("commentUrn") or comment.get("$URN") or comment.get("id", "")
+                    # has no ``$URN``; /v2 has ``$URN``. Without either, LinkedIn
+                    # documents the URN as the comment's ``object`` (its thread)
+                    # plus its ``id``. A bare ``id`` is neither a stable match for
+                    # the other endpoint nor a valid ``parentComment`` for a
+                    # reply, so it is the last resort.
+                    comment_urn = comment.get("commentUrn") or comment.get("$URN") or _comment_urn(comment)
                     comment_text = comment.get("message", {}).get("text", "")
 
                     # Use actor~ expansion if available, otherwise fall back to URN

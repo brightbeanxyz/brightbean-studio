@@ -125,3 +125,18 @@ def test_personal_oidc_account_still_reads_nothing():
 
     assert provider.get_messages("token") == []
     provider._request.assert_not_called()
+
+
+def test_comment_without_a_urn_field_gets_one_from_its_thread_and_id():
+    """LinkedIn: a comment's key is its ``object`` plus its ``id``; the bare id is not a valid parentComment."""
+    comment = {
+        "id": "7400000000000000001",
+        "object": "urn:li:activity:999",
+        "actor": "urn:li:person:customer",
+        "message": {"text": "Great post"},
+        "created": {"time": 1_790_000_000_000},
+    }
+
+    [message] = _company([comment])[0].get_messages("token")
+
+    assert message.platform_message_id == "urn:li:comment:(urn:li:activity:999,7400000000000000001)"
