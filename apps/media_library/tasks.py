@@ -1,6 +1,7 @@
 """Background tasks for media processing."""
 
 import logging
+import os
 import tempfile
 
 from background_task import background
@@ -14,9 +15,11 @@ from .services import (
     extract_video_metadata,
     generate_image_thumbnail,
     generate_video_thumbnail,
+    transcode_image_to_jpeg,
     trim_video,
 )
 from .storage import download_to_path
+from .validators import TRANSCODED_IMAGE_MIMES
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,9 @@ def _process_image(asset):
     0x0 dimensions and no thumbnail, which reads as "this worked" everywhere
     in the UI.
     """
+    if asset.mime_type in TRANSCODED_IMAGE_MIMES:
+        _replace_with_jpeg(asset)
+
     metadata = extract_image_metadata(asset.file)
     asset.width = metadata.get("width", 0)
     asset.height = metadata.get("height", 0)
@@ -69,6 +75,27 @@ def _process_image(asset):
     thumbnail = generate_image_thumbnail(asset.file)
     if thumbnail:
         asset.thumbnail.save(f"thumb_{asset.id}.jpg", thumbnail, save=False)
+
+
+def _replace_with_jpeg(asset):
+    """Swap a HEIF/HEIC asset's stored file for a JPEG of the same picture.
+
+    The row is saved before the original is deleted, so a failure in between
+    leaves a stray HEIC in storage rather than a row pointing at a deleted
+    file.
+    """
+    jpeg = transcode_image_to_jpeg(asset.file)
+    old_name = asset.file.name
+    stem = os.path.splitext(os.path.basename(old_name))[0] or "image"
+    asset.file.save(f"{stem}.jpg", jpeg, save=False)
+    asset.filename = f"{os.path.splitext(asset.filename)[0] or stem}.jpg"
+    asset.mime_type = "image/jpeg"
+    asset.file_size = jpeg.size
+    asset.save(update_fields=["file", "filename", "mime_type", "file_size", "updated_at"])
+    try:
+        asset.file.storage.delete(old_name)
+    except Exception:
+        logger.warning("Could not delete the original HEIF %s after converting it", old_name, exc_info=True)
 
 
 def _process_video(asset):
