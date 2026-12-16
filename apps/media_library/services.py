@@ -461,6 +461,46 @@ def extract_image_metadata(file_path_or_file):
         return {}
 
 
+def transcode_image_to_jpeg(file_path_or_file):
+    """Re-encode an image Pillow can read but browsers and platforms can't, as a JPEG.
+
+    For HEIF/HEIC: the media library stores what it publishes, and the
+    publisher hands platforms the stored file's URL, so a HEIC left in place
+    would be refused by Instagram, LinkedIn, X and the rest, and shown broken in
+    every browser but Safari.
+
+    This decodes at full size, so it runs under the same pixel ceiling as the
+    thumbnail (``ImageTooLargeError`` propagates). libheif has already applied
+    the container's rotation to the pixels, so the EXIF orientation is reset to
+    "normal" rather than dropped with the rest of the metadata: a reader that
+    honours it must not rotate the photo a second time.
+    """
+    from PIL import Image
+
+    with open_image(file_path_or_file) as src:
+        img = src.convert("RGBA") if src.mode in ("P", "LA") else src
+        if img.mode == "RGBA":
+            background = Image.new("RGB", img.size, (255, 255, 255))
+            background.paste(img, mask=img.split()[-1])
+            img = background
+        elif img.mode != "RGB":
+            img = img.convert("RGB")
+
+        exif = src.getexif()
+        if 0x0112 in exif:  # Orientation
+            exif[0x0112] = 1
+
+        buffer = io.BytesIO()
+        img.save(
+            buffer,
+            format="JPEG",
+            quality=90,
+            icc_profile=src.info.get("icc_profile"),
+            exif=exif,
+        )
+    return ContentFile(buffer.getvalue(), name="transcoded.jpg")
+
+
 def generate_image_thumbnail(file_path_or_file):
     """Generate a thumbnail from an image file using Pillow.
 
