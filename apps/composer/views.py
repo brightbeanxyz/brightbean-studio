@@ -37,6 +37,7 @@ from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 from providers import is_video_only, requires_media
+from providers.instagram_publish import clean_collaborators, collaborators_error
 from providers.tiktok import VALID_PRIVACY_LEVELS as TIKTOK_PRIVACY_LEVELS
 
 from .forms import ContentCategoryForm, PostForm
@@ -361,7 +362,8 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
         elif account.platform in ("instagram", "instagram_login") and f"instagram_panel_{acc_id}" in request.POST:
             # Gated on the panel's hidden marker, like Facebook's: only a form
             # that rendered these controls may change what they control, so a
-            # non-composer save never wipes the disclosure or the cover.
+            # non-composer save never wipes the disclosure, the cover or the
+            # collaborators.
             extra = {**(pp.platform_extra or {})}
             # Meta requires the AI disclosure for realistic AI-made video or
             # audio. Store it only when on: off is Instagram's default.
@@ -383,9 +385,43 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                 extra["video_cover_timestamp_ms"] = cover_ms_val
             else:
                 extra.pop("video_cover_timestamp_ms", None)
+            # save_post has already refused a list Instagram would reject (see
+            # _validate_instagram_collaborators); the check here only keeps
+            # such a list from ever being stored.
+            collaborators = clean_collaborators(request.POST.get(f"instagram_collaborators_{acc_id}", ""))
+            if not collaborators:
+                extra.pop("collaborators", None)
+            elif collaborators_error(collaborators) is None:
+                extra["collaborators"] = collaborators
             pp.platform_extra = extra
 
         pp.save()
+
+
+def _validate_instagram_collaborators(request, workspace):
+    """Refuse collaborators Instagram would reject, before anything is saved.
+
+    Meta fails the whole container for more than three collaborators or a name
+    it cannot use, so letting them through would only move the error to
+    publish time, possibly hours later and unattended.
+    """
+    selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
+    if not selected_ids:
+        return None
+    accounts = SocialAccount.objects.filter(
+        id__in=selected_ids, workspace=workspace, platform__in=("instagram", "instagram_login")
+    )
+    for account in accounts:
+        if f"instagram_panel_{account.id}" not in request.POST:
+            continue
+        names = clean_collaborators(request.POST.get(f"instagram_collaborators_{account.id}", ""))
+        error = collaborators_error(names)
+        if error:
+            return JsonResponse(
+                {"errors": {"instagram_collaborators": f"{error} ({account.account_name})"}},
+                status=400,
+            )
+    return None
 
 
 def _validate_pinterest_board_selection(request, post, workspace):
@@ -1096,6 +1132,10 @@ def save_post(request, workspace_id, post_id=None):
     pinterest_board_error = _validate_pinterest_board_selection(request, post, workspace)
     if pinterest_board_error is not None:
         return pinterest_board_error
+
+    collaborators_error_response = _validate_instagram_collaborators(request, workspace)
+    if collaborators_error_response is not None:
+        return collaborators_error_response
 
     media_error = _validate_required_media(request, post, workspace, action)
     if media_error is not None:

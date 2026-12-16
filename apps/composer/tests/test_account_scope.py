@@ -870,3 +870,80 @@ class InstagramSettingsTests(AccountScopeTestsBase):
         self.assertIn(":name=\"'instagram_panel_' + accId\"", html)
         self.assertIn(":name=\"'instagram_is_ai_generated_' + accId\"", html)
         self.assertIn(":name=\"'instagram_video_cover_timestamp_ms_' + accId\"", html)
+
+    # -- Collaborators ---------------------------------------------------
+
+    def test_collaborators_round_trip_into_platform_extra(self):
+        self.instagram_pp.platform_extra = {"post_type": "reel"}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+
+        response = self.client.post(self.save_url, data=self._instagram_payload(collaborators="@alpha, beta  @Alpha"))
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra, {"post_type": "reel", "collaborators": ["alpha", "beta"]})
+
+    def test_a_blank_field_clears_the_collaborators(self):
+        self.instagram_pp.platform_extra = {"collaborators": ["alpha"], "is_ai_generated": True}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+
+        response = self.client.post(
+            self.save_url, data=self._instagram_payload(collaborators="", is_ai_generated="true")
+        )
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra, {"is_ai_generated": True})
+
+    def test_more_than_three_collaborators_are_refused_before_anything_is_saved(self):
+        self.instagram_pp.platform_extra = {"collaborators": ["alpha"]}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+
+        response = self.client.post(self.save_url, data=self._instagram_payload(collaborators="a b c d"))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("up to 3 collaborators", response.json()["errors"]["instagram_collaborators"])
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra, {"collaborators": ["alpha"]})
+
+    def test_a_malformed_username_is_refused_by_name(self):
+        """Meta fails the whole container for a collaborator it cannot use, so
+        a pasted profile link is caught at save, not at publish time."""
+        response = self.client.post(
+            self.save_url, data=self._instagram_payload(collaborators="alpha, instagram.com/beta")
+        )
+
+        self.assertEqual(response.status_code, 400)
+        error = response.json()["errors"]["instagram_collaborators"]
+        self.assertIn("instagram.com/beta", error)
+        self.assertIn(self.instagram.account_name, error)
+        self.instagram_pp.refresh_from_db()
+        self.assertNotIn("collaborators", self.instagram_pp.platform_extra or {})
+
+    def test_a_save_without_the_panel_keeps_the_collaborators_and_skips_validation(self):
+        self.instagram_pp.platform_extra = {"collaborators": ["alpha"]}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+        account_id = str(self.instagram.id)
+
+        response = self.client.post(
+            self.save_url,
+            data=self._payload(
+                selected_accounts=account_id,
+                account_scope=account_id,
+                **{f"instagram_collaborators_{account_id}": "a b c d"},
+            ),
+        )
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra, {"collaborators": ["alpha"]})
+
+    def test_the_composer_renders_saved_collaborators(self):
+        self.instagram_pp.platform_extra = {"collaborators": ["alpha", "beta"]}
+        self.instagram_pp.save(update_fields=["platform_extra"])
+        edit_url = reverse("composer:compose_edit", kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id})
+
+        html = self.client.get(edit_url).content.decode()
+
+        self.assertIn(":name=\"'instagram_collaborators_' + accId\"", html)
+        self.assertIn('"collaborators": ["alpha", "beta"]', html)

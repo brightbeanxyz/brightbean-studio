@@ -7,6 +7,7 @@ import pytest
 from providers.exceptions import APIError, PublishError
 from providers.instagram import InstagramProvider
 from providers.instagram_login import InstagramLoginProvider
+from providers.instagram_publish import MAX_COLLABORATORS, clean_collaborators, collaborators_error
 from providers.meta_comments import INSTAGRAM_COMMENT_FIELD_SETS
 from providers.types import PostType, PublishContent
 
@@ -1392,3 +1393,124 @@ def test_ai_disclosure_off_sends_nothing(make_provider, create_url):
     )
 
     assert "is_ai_generated" not in provider._request.call_args_list[0].kwargs["json"]
+
+
+# ----------------------------------------------------------------------
+# Collaborators
+# ----------------------------------------------------------------------
+
+COLLABORATORS = {"ig_user_id": "ig-1", "collaborators": ["@alpha", "beta"]}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("@alpha, beta\n@ALPHA  gamma", ["alpha", "beta", "gamma"]),
+        (["@x", " ", "y"], ["x", "y"]),
+        ("", []),
+        (None, []),
+        (42, []),
+    ],
+)
+def test_clean_collaborators_strips_at_signs_blanks_and_repeats(value, expected):
+    assert clean_collaborators(value) == expected
+
+
+def test_clean_collaborators_does_not_cut_a_long_list():
+    """Trimming to the limit would silently drop a name; the composer rejects instead."""
+    assert len(clean_collaborators("a b c d")) == 4 > MAX_COLLABORATORS
+
+
+@pytest.mark.parametrize(
+    "names",
+    [[], ["alpha"], ["a.b_c", "x1", "y" * 30]],
+)
+def test_collaborators_error_accepts_valid_usernames(names):
+    assert collaborators_error(names) is None
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (["a", "b", "c", "d"], "up to 3"),
+        (["y" * 31], "y" * 31),
+        (["instagram.com/alpha"], "instagram.com/alpha"),
+        ([".alpha"], ".alpha"),
+        (["alpha."], "alpha."),
+        (["al..pha"], "al..pha"),
+        (["al-pha", "ok"], "al-pha"),
+        (["björn"], "björn"),
+    ],
+)
+def test_collaborators_error_names_what_instagram_would_refuse(names, message):
+    """Meta fails the whole container on a bad collaborator, so the composer
+    catches what it can (count, format) before the post is scheduled."""
+    error = collaborators_error(names)
+    assert error and message in error
+    if len(names) <= MAX_COLLABORATORS:
+        assert "ok" not in error
+
+
+@pytest.mark.parametrize(("make_provider", "create_url"), IG_PUBLISHERS)
+def test_a_reel_carries_its_collaborators(make_provider, create_url):
+    provider = make_provider()
+
+    _publish(provider, media_urls=[VIDEO_URL], post_type=PostType.REEL, extra=COLLABORATORS)
+
+    assert provider._request.call_args_list[0].kwargs["json"] == {
+        "media_type": "REELS",
+        "video_url": VIDEO_URL,
+        "collaborators": ["alpha", "beta"],
+    }
+
+
+@pytest.mark.parametrize(("make_provider", "create_url"), IG_PUBLISHERS)
+def test_an_image_carries_its_collaborators(make_provider, create_url):
+    provider = make_provider()
+
+    _publish(provider, media_urls=[IMAGE_URL], post_type=PostType.IMAGE, extra=COLLABORATORS)
+
+    assert provider._request.call_args_list[0].kwargs["json"] == {
+        "image_url": IMAGE_URL,
+        "collaborators": ["alpha", "beta"],
+    }
+
+
+@pytest.mark.parametrize(("make_provider", "create_url"), IG_PUBLISHERS)
+def test_a_story_never_carries_collaborators(make_provider, create_url):
+    """Meta: collaborators are "Not supported for Stories"; sending them would
+    fail the container."""
+    provider = make_provider()
+
+    _publish(provider, media_urls=[IMAGE_URL], post_type=PostType.STORY, extra=COLLABORATORS)
+
+    assert provider._request.call_args_list[0].kwargs["json"] == {
+        "media_type": "STORIES",
+        "image_url": IMAGE_URL,
+    }
+
+
+@pytest.mark.parametrize(("make_provider", "create_url"), IG_PUBLISHERS)
+def test_a_carousel_puts_collaborators_on_the_parent_only(make_provider, create_url):
+    provider = make_provider()
+    provider._request = MagicMock(
+        side_effect=[
+            _resp({"id": "child-1"}),
+            _resp({"status_code": "FINISHED"}),
+            _resp({"id": "child-2"}),
+            _resp({"status_code": "FINISHED"}),
+            _resp({"id": "carousel-1"}),
+            _resp({"status_code": "FINISHED"}),
+            _resp({"id": "media-1"}),
+        ]
+    )
+
+    provider.publish_post(
+        "token",
+        PublishContent(media_urls=[IMAGE_URL, VIDEO_URL], post_type=PostType.CAROUSEL, extra=COLLABORATORS),
+    )
+
+    first, second, parent = (provider._request.call_args_list[i].kwargs["json"] for i in (0, 2, 4))
+    assert "collaborators" not in first
+    assert "collaborators" not in second
+    assert parent == {"media_type": "CAROUSEL", "children": "child-1,child-2", "collaborators": ["alpha", "beta"]}

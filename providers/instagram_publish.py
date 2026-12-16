@@ -10,6 +10,17 @@ https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/refe
 from __future__ import annotations
 
 import contextlib
+import re
+
+# Meta: "A list of up to 3 instagram usernames as collaborators", for feed
+# images, Reels and carousels; "Not supported for Stories".
+MAX_COLLABORATORS = 3
+
+# Instagram usernames: up to 30 letters, digits, periods and underscores, with
+# no leading, trailing or doubled period. Meta refuses the whole container for
+# a collaborator it cannot use, so a typo caught at save time is a post that
+# does not fail at publish time hours later.
+_USERNAME_RE = re.compile(r"(?!\.)(?!.*\.\.)[A-Za-z0-9._]{1,30}(?<!\.)")
 
 
 def ai_disclosure_fields(extra: dict) -> dict:
@@ -45,3 +56,51 @@ def reel_cover_fields(extra: dict) -> dict:
         if cover_ms >= 0:
             return {"thumb_offset": cover_ms}
     return {}
+
+
+def clean_collaborators(value: object) -> list[str]:
+    """Usernames from free text or a list: no "@", no blanks, no repeats.
+
+    Usernames are case-insensitive, so ``@Alpha`` and ``alpha`` are one
+    collaborator. The list is not trimmed to ``MAX_COLLABORATORS``: dropping a
+    name silently would publish a post the author did not ask for, so the
+    composer rejects an over-long list instead.
+    """
+    if isinstance(value, str):
+        parts = re.split(r"[\s,]+", value)
+    elif isinstance(value, list | tuple):
+        parts = [str(v) for v in value]
+    else:
+        return []
+    names: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        name = part.strip().lstrip("@")
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    return names
+
+
+def collaborators_error(names: list[str]) -> str | None:
+    """Why Instagram would refuse these collaborators, or None.
+
+    Only the count and the username format can be checked here: whether the
+    account exists, and accepts the invite, is up to Instagram.
+    """
+    if len(names) > MAX_COLLABORATORS:
+        return f"Instagram allows up to {MAX_COLLABORATORS} collaborators."
+    invalid = [name for name in names if not _USERNAME_RE.fullmatch(name)]
+    if invalid:
+        return f"Not a valid Instagram username: {', '.join(invalid)}."
+    return None
+
+
+def collaborator_fields(extra: dict) -> dict:
+    """``collaborators``: accounts invited to co-author the post.
+
+    Sent on feed images, Reels and the carousel parent (not its children);
+    callers leave Stories out, where Meta does not support the field.
+    """
+    names = clean_collaborators(extra.get("collaborators"))
+    return {"collaborators": names} if names else {}
