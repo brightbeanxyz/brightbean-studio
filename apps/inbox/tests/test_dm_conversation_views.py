@@ -7,7 +7,13 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
-from apps.inbox.conversations import annotate_dm_conversations, collapse_dm_conversations, group_dm_thread
+from apps.inbox.conversations import (
+    annotate_dm_conversations,
+    build_dm_conversation_thread,
+    collapse_dm_conversations,
+    dm_item_starts_group,
+    group_dm_thread,
+)
 from apps.inbox.models import InboxMessage, InboxReply, InternalNote
 from apps.inbox.tasks import InboxSyncEngine
 from apps.inbox.webhooks import _handle_facebook_messaging
@@ -416,3 +422,44 @@ def test_reply_status_covers_the_conversation_up_to_the_send(inbox_account, auto
     expected = "resolved" if auto_resolve else "open"
     statuses = dict(InboxMessage.objects.values_list("platform_message_id", "status"))
     assert statuses == {"older": expected, "newer": expected, "later": "unread", "other": "unread"}
+
+
+@pytest.mark.django_db
+def test_appended_item_grouping_matches_the_full_thread(inbox_account, user, django_assert_max_num_queries):
+    from apps.accounts.models import User
+
+    other = User.objects.create_user(email="other@example.com", password="x")
+    start = timezone.now() - timedelta(hours=2)
+    first = _dm(inbox_account, "psid-1", "one", minutes_ago=120)
+    second = _dm(inbox_account, "psid-1", "two", minutes_ago=60)
+    InboxMessage.objects.bulk_create([first, second])
+
+    def reply(message, author, minutes):
+        return InboxReply.objects.create(
+            inbox_message=message,
+            author=author,
+            body="r",
+            status=InboxReply.Status.SENT,
+            sent_at=start + timedelta(minutes=minutes),
+        )
+
+    def note(message, author, minutes):
+        created = InternalNote.objects.create(inbox_message=message, author=author, body="n")
+        InternalNote.objects.filter(pk=created.pk).update(created_at=start + timedelta(minutes=minutes))
+        created.refresh_from_db()
+        return created
+
+    reply(first, user, 1)
+    reply(first, user, 2)  # same sender, no pause
+    note(first, user, 3)  # a note is its own sender
+    reply(first, other, 4)  # another teammate
+    reply(second, user, 70)  # after the customer wrote again
+    note(second, user, 120)  # after a long pause
+    InboxReply.objects.create(inbox_message=second, author=user, body="draft")  # not in the thread
+
+    thread, _, _ = build_dm_conversation_thread(second)
+    expected = [(kind, item, starts) for kind, item, _, starts in group_dm_thread(thread) if kind != "inbound"]
+    assert len(expected) == 6
+    for kind, item, starts in expected:
+        with django_assert_max_num_queries(4):
+            assert dm_item_starts_group(second, kind, item) == starts, (kind, item.created_at)

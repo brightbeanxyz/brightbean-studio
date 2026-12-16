@@ -23,6 +23,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models.functions import Coalesce
 
 from .models import InboxMessage, InboxReply, InternalNote
 
@@ -189,13 +190,39 @@ def group_dm_thread(thread):
 def dm_item_starts_group(message: InboxMessage, kind: str, obj) -> bool:
     """Whether a reply/note just added to ``message``'s conversation starts a group.
 
-    For the single item the composer appends to an open thread.
+    For the single item the composer appends to an open thread: only the
+    item just before it in the thread matters, so look up that one item per
+    kind instead of loading the whole conversation.
     """
-    thread, _, _ = build_dm_conversation_thread(message)
-    for item_kind, item, _, starts_group in group_dm_thread(thread):
-        if item_kind == kind and item.pk == obj.pk:
-            return starts_group
-    return True
+    at = (obj.sent_at or obj.created_at) if kind == "reply" else obj.created_at
+    inbound = dm_thread_queryset(message)
+    before = []
+    customer = inbound.filter(received_at__lte=at).order_by("-received_at", "-pk").first()
+    if customer:
+        before.append(("inbound", customer, customer.received_at))
+    reply = (
+        InboxReply.objects.filter(inbox_message__in=inbound.values("pk"), status=InboxReply.Status.SENT)
+        .exclude(pk=obj.pk)
+        .annotate(at=Coalesce("sent_at", "created_at"))
+        .filter(at__lte=at)
+        .order_by("-at")
+        .first()
+    )
+    if reply:
+        before.append(("reply", reply, reply.at))
+    note = (
+        InternalNote.objects.filter(inbox_message__in=inbound.values("pk"), created_at__lte=at)
+        .exclude(pk=obj.pk)
+        .order_by("-created_at")
+        .first()
+    )
+    if note:
+        before.append(("note", note, note.created_at))
+    # The thread sorts stably on time from inbound, replies, notes: the last of
+    # these on a tie is the one drawn just before the new item.
+    previous = max(enumerate(before), key=lambda item: (item[1][2], item[0]), default=None)
+    thread = [previous[1]] if previous else []
+    return group_dm_thread([*thread, (kind, obj, at)])[-1][3]
 
 
 def inherit_dm_assignee(message: InboxMessage) -> None:
