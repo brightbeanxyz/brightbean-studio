@@ -282,3 +282,23 @@ def test_attachment_hint_starts_hidden(logged_in, inbox_workspace, inbox_account
     ).content.decode()
 
     assert "data-attachment-hint hidden" in html
+
+
+@pytest.mark.django_db
+def test_conversation_renders_items_without_an_author(logged_in, inbox_workspace, inbox_account):
+    """Authors go null when a teammate is deleted or an API key has no issuer."""
+    older = _dm(inbox_account, "psid-1", "first", minutes_ago=10)
+    newer = _dm(inbox_account, "psid-1", "second", minutes_ago=0)
+    InboxMessage.objects.bulk_create([older, newer])
+    InboxReply.objects.create(
+        inbox_message=older, author=None, body="orphan reply", status=InboxReply.Status.SENT, sent_at=timezone.now()
+    )
+    InboxReply.objects.create(inbox_message=older, author=None, body="orphan draft")
+    InternalNote.objects.create(inbox_message=older, author=None, body="orphan note")
+
+    response = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{newer.id}/", HTTP_HX_REQUEST="true")
+
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert "orphan reply" in html and "orphan draft" in html and "orphan note" in html
+    assert "Internal note · Team" in html
