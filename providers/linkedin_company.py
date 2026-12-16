@@ -60,12 +60,11 @@ class LinkedInCompanyProvider(LinkedInProvider):
         )
 
     def _inbox_own_actors(self, access_token: str, author: str) -> set[str]:
-        # The Page itself and the admin who posts first comments through us.
-        actors = {author}
-        profile = self.get_profile(access_token)
-        if profile.platform_id:
-            actors.add(f"urn:li:person:{profile.platform_id}")
-        return actors
+        # The Page itself. Nothing we post on a Page is signed by the member who
+        # connected it (LinkedIn refuses a member comment on an organization's
+        # post with 403), so no /v2/me lookup: it would cost a request on every
+        # poll and fail the whole poll whenever that endpoint does.
+        return {author}
 
     def get_user_pages(self, access_token: str) -> list[dict]:
         resp = self._request(

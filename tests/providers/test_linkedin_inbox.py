@@ -62,11 +62,11 @@ def test_company_falls_back_to_v2_when_the_versioned_endpoint_is_forbidden():
     assert "/v2/socialActions/" in calls[2][0]
 
 
-def test_company_skips_comments_written_by_the_page_or_its_admin():
+def test_company_skips_comments_written_by_the_page():
+    """The Page's own first comments must not come back as inbound messages."""
     provider, _ = _company(
         [
-            _comment(ORG, "our own reply"),
-            _comment(ADMIN, "first comment we posted"),
+            _comment(ORG, "first comment we posted"),
             _comment("urn:li:person:customer", "Great post"),
         ]
     )
@@ -74,6 +74,41 @@ def test_company_skips_comments_written_by_the_page_or_its_admin():
 
     assert [m.text for m in messages] == ["Great post"]
     assert messages[0].message_type == "comment"
+
+
+def test_company_poll_does_not_fetch_the_member_profile():
+    """Nothing we post on a Page is signed by the member, so the poll needs no /v2/me.
+
+    One request less per poll, and a /v2/me failure no longer sinks the whole poll.
+    """
+    provider, calls = _company([_comment(ADMIN, "an admin commenting as themselves")])
+    messages = provider.get_messages("token")
+
+    provider.get_profile.assert_not_called()
+    assert [m.text for m in messages] == ["an admin commenting as themselves"]
+
+
+def test_comment_id_is_the_comment_urn_on_both_endpoints():
+    """/rest returns ``commentUrn`` and a bare numeric ``id`` (no ``$URN``); /v2 returns ``$URN``.
+
+    Both must give the same platform_message_id. Otherwise a Page whose app
+    moves from the /v2 fallback to /rest re-imports every comment as new, and
+    a reply sends the bare number as ``parentComment``.
+    """
+    urn = f"urn:li:comment:({POST},7400000000000000001)"
+    rest_shape = {
+        "commentUrn": urn,
+        "id": "7400000000000000001",
+        "actor": "urn:li:person:customer",
+        "message": {"text": "Great post"},
+        "created": {"time": 1_790_000_000_000},
+    }
+    v2_shape = {"$URN": urn, **{k: v for k, v in rest_shape.items() if k != "commentUrn"}}
+
+    rest_ids = [m.platform_message_id for m in _company([rest_shape])[0].get_messages("token")]
+    v2_ids = [m.platform_message_id for m in _company([v2_shape])[0].get_messages("token")]
+
+    assert rest_ids == v2_ids == [urn]
 
 
 def test_company_without_an_organization_id_reads_nothing():

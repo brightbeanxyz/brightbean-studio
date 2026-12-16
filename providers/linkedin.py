@@ -605,7 +605,11 @@ class LinkedInProvider(SocialProvider):
                     actor_urn = comment.get("actor", "")
                     if actor_urn in own_actors:
                         continue
-                    comment_urn = comment.get("$URN", comment.get("id", ""))
+                    # The versioned /rest endpoint names the URN ``commentUrn`` and
+                    # has no ``$URN``; /v2 has ``$URN``. ``id`` is the bare number,
+                    # which is neither a stable match for the other endpoint nor a
+                    # valid ``parentComment`` for a reply, so it is the last resort.
+                    comment_urn = comment.get("commentUrn") or comment.get("$URN") or comment.get("id", "")
                     comment_text = comment.get("message", {}).get("text", "")
 
                     # Use actor~ expansion if available, otherwise fall back to URN
