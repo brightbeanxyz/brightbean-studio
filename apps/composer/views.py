@@ -567,6 +567,43 @@ def _validate_required_media(request, post, workspace, action):
     return JsonResponse({"errors": {"media": " ".join(sentences)}}, status=400)
 
 
+def _scheduled_override_blocker(request, post, workspace):
+    """A 400 when a submitted media change would strand an already-scheduled channel.
+
+    Saving a draft skips ``_validate_required_media``, but it still writes each
+    channel's own media. Removing a scheduled TikTok row's only video that way
+    would leave it queued to fail, so a changed override on a ``scheduled`` row
+    is held to what the platform needs, as ``media_change_blocker`` holds a
+    change to the post's own media.
+    """
+    if post._state.adding:
+        return None
+    selected = {str(uuid.UUID(a)) for a in _parse_selected_account_ids(request.POST.get("selected_accounts", ""))}
+    children = post.platform_posts.filter(status=PlatformPost.Status.SCHEDULED).select_related("social_account")
+    post_types = None
+    for child in children:
+        if str(child.social_account_id) not in selected:
+            continue
+        override_assets = _posted_media_override(request, child.social_account_id, workspace)
+        if override_assets is None or [str(a.id) for a in override_assets] == child.media_override_ids:
+            continue
+        if override_assets:
+            media_types = usable_media_types(override_assets)
+        else:
+            if post_types is None:
+                post_types = post_media_types(post)
+            media_types = post_types
+        if media_blocker(child.social_account, media_types=media_types):
+            platform = child.social_account.get_platform_display()
+            need = "a video" if is_video_only(child.social_account.platform) else "an image or a video"
+            message = (
+                f"This post is scheduled to {platform}, which needs {need}. "
+                f"Keep one in its media, or unschedule it for {platform} first."
+            )
+            return JsonResponse({"errors": {"media": message}}, status=400)
+    return None
+
+
 def _save_version(post, user):
     """Create a PostVersion snapshot."""
     from apps.social_accounts.youtube_compliance import authored_youtube_settings
@@ -1189,6 +1226,8 @@ def save_post(request, workspace_id, post_id=None):
         return pinterest_board_error
 
     media_error = _validate_required_media(request, post, workspace, action)
+    if media_error is None and action not in _PUBLISH_COMMITTING_ACTIONS:
+        media_error = _scheduled_override_blocker(request, post, workspace)
     if media_error is not None:
         return media_error
 

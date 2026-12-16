@@ -7,6 +7,7 @@ the composer save, the scheduling gates, the preview and the publisher.
 """
 
 import json
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -560,3 +561,52 @@ class ApprovedOverrideQueueTests(PlatformMediaTestBase):
         statuses = set(PlatformPost.objects.filter(post=self.post).values_list("status", flat=True))
         assert statuses == {PlatformPost.Status.SCHEDULED}
         assert QueueEntry.objects.filter(post=self.post).count() == 2
+
+
+class ScheduledOverrideEditTests(PlatformMediaTestBase):
+    """Save Draft skips the scheduling media check, so a changed override on an
+    already-scheduled channel is checked on its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.video = self._asset("clip.mp4", media_type=MediaAsset.MediaType.VIDEO, width=1080, height=1920)
+        self.tt_pp = PlatformPost.objects.create(
+            post=self.post,
+            social_account=self.tiktok,
+            status=PlatformPost.Status.SCHEDULED,
+            scheduled_at=timezone.now() + timedelta(days=1),
+            platform_specific_media=[str(self.video.id)],
+        )
+        self.save_url = reverse(
+            "composer:save_post_edit",
+            kwargs={"workspace_id": self.workspace.id, "post_id": self.post.id},
+        )
+
+    def _save_draft(self, tiktok_media):
+        return self.client.post(
+            self.save_url,
+            {
+                "action": "save_draft",
+                "title": "",
+                "caption": "hello",
+                "tags": "",
+                "selected_accounts": f"{self.facebook.id},{self.tiktok.id}",
+                f"override_media_panel_{self.tiktok.id}": "1",
+                f"override_media_{self.tiktok.id}": tiktok_media,
+            },
+        )
+
+    def test_removing_a_scheduled_channels_only_video_is_refused(self):
+        response = self._save_draft("")
+        assert response.status_code == 400
+        assert "TikTok" in response.json()["errors"]["media"]
+        self.tt_pp.refresh_from_db()
+        assert self.tt_pp.platform_specific_media == [str(self.video.id)]
+        assert self.tt_pp.status == PlatformPost.Status.SCHEDULED
+
+    def test_swapping_for_another_video_saves(self):
+        other = self._asset("other.mp4", media_type=MediaAsset.MediaType.VIDEO, width=1080, height=1920)
+        response = self._save_draft(str(other.id))
+        assert response.status_code in (200, 302), response.content[:300]
+        self.tt_pp.refresh_from_db()
+        assert self.tt_pp.platform_specific_media == [str(other.id)]
