@@ -83,3 +83,13 @@ class TestBackfillInbox:
             call_command("backfill_inbox", "--days", "90", stdout=StringIO())
 
         assert "deep" not in provider.get_messages.call_args.kwargs
+
+    def test_linkedin_company_page_reads_the_page_posts(self, backfill_workspace):
+        """Backfill builds its provider from the same credentials as the poll, page id included."""
+        _account(backfill_workspace, "linkedin_company", "98765")
+
+        with patch("apps.inbox.management.commands.backfill_inbox.get_provider") as get_provider:
+            get_provider.return_value.get_messages.return_value = []
+            call_command("backfill_inbox", "--days", "90", stdout=StringIO())
+
+        assert get_provider.call_args.args[1]["organization_id"] == "98765"
