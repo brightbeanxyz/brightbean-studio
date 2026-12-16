@@ -307,6 +307,15 @@ class OverrideEndpointsTests(PlatformMediaTestBase):
         assert _preview_media_item(clip)["thumb_url"] == ""
         assert _preview_media_item(self.square)["thumb_url"].endswith("square.jpg")
 
+    def test_a_video_carries_its_length_for_the_tile_badge(self):
+        clip = self._asset("clip.mp4", media_type=MediaAsset.MediaType.VIDEO, duration=15.2)
+        response = self.client.get(
+            reverse("composer:override_media_picker", kwargs={"workspace_id": self.workspace.id})
+        )
+        tile = response.content.decode().split(f"id: '{clip.id}'", 1)[1].split("})", 1)[0]
+        assert "duration: 15.200000" in tile
+        assert _preview_media_item(clip)["duration"] == 15.2
+
     def test_upload_rejects_non_media_files(self):
         response = self.client.post(
             reverse("composer:override_media_upload", kwargs={"workspace_id": self.workspace.id}),

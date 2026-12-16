@@ -555,6 +555,12 @@
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
                                 Media Library
                             </button>
+                            <span x-show="accountsWithOwnMedia().length"
+                                  class="flex-1 min-w-0 mx-3 text-[11px] text-orange-700 truncate flex items-center gap-1"
+                                  :title="ownMediaNote() + ', not the media above'">
+                                <svg class="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                <span class="truncate" x-text="ownMediaNote()"></span>
+                            </span>
                             <span class="text-xs tabular-nums font-medium"
                                   :class="captionOverLimit() ? 'text-red-500' : 'text-stone-400'"
                                   x-text="captionLimit() ? captionCount() + ' / ' + captionLimit() : captionCount()">
@@ -1231,6 +1237,12 @@
                                               x-show="ratioLabel(m)" x-text="ratioLabel(m)"></span>
                                         <span class="absolute top-1 left-1 w-4 h-4 rounded-full bg-black/55 text-[9px] font-semibold text-white flex items-center justify-center"
                                               x-show="(overrideMedia[accId] || []).length > 1" x-text="idx + 1"></span>
+                                        <!-- A video reads as a still at this size: mark it, with its length when known -->
+                                        <span class="absolute bottom-1 right-1 px-1 py-px rounded bg-black/60 text-[10px] font-medium text-white tabular-nums flex items-center gap-0.5"
+                                              x-show="m.is_video" :title="m.duration ? 'Video, ' + shortDuration(m.duration) : 'Video'">
+                                            <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                                            <span x-show="m.duration" x-text="shortDuration(m.duration)"></span>
+                                        </span>
                                         <button type="button" @click="removeOverrideMedia(accId, idx)" title="Remove"
                                                 class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer">
                                             <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -2496,6 +2508,28 @@ function composerApp() {
             } finally {
                 this.overrideMediaUploading[accId] = false;
             }
+        },
+
+        // Names of the selected channels that publish their own media
+        // rather than the post's.
+        accountsWithOwnMedia() {
+            return this.selectedAccounts
+                .filter((id) => this.overrides[id] && (this.overrideMedia[id] || []).length)
+                .map((id) => this.charLimits[id]?.name || '');
+        },
+
+        ownMediaNote() {
+            const names = this.accountsWithOwnMedia();
+            return names.join(', ') + (names.length === 1 ? ' uses its own media' : ' use their own media');
+        },
+
+        // "0:15", "12:03" or "1:02:03" for a media tile.
+        shortDuration(seconds) {
+            const s = Math.max(0, Math.round(seconds || 0));
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const sec = String(s % 60).padStart(2, '0');
+            return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
         },
 
         ratioLabel(m) {

@@ -274,6 +274,7 @@ def _preview_media_item(asset):
         "filename": asset.filename,
         "width": asset.width or 0,
         "height": asset.height or 0,
+        "duration": asset.duration or 0,
         "ig_aspect": "",
     }
     if not asset.is_video and asset.width and asset.height:
