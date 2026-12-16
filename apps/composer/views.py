@@ -429,6 +429,12 @@ def _validate_instagram_collaborators(request, workspace):
     Meta fails the whole container for more than three collaborators or a name
     it cannot use, so letting them through would only move the error to
     publish time, possibly hours later and unattended.
+
+    ``instagram_collaborators_pending_<id>`` is text the chip field could not
+    turn into a chip (a malformed name, or one over the limit). It is never
+    stored, but a save with it is refused, so the post doesn't go ahead without
+    a collaborator the author typed. Only the full save checks it: the
+    autosave stores the accepted chips and ignores it.
     """
     selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
     if not selected_ids:
@@ -440,7 +446,10 @@ def _validate_instagram_collaborators(request, workspace):
         if f"instagram_panel_{account.id}" not in request.POST:
             continue
         names = clean_collaborators(request.POST.get(f"instagram_collaborators_{account.id}", ""))
-        error = collaborators_error(names)
+        pending = request.POST.get(f"instagram_collaborators_pending_{account.id}", "").strip()
+        error = collaborators_error(names + clean_collaborators(pending))
+        if pending and not error:
+            error = f"Add or remove the collaborator still being typed: {pending}."
         if error:
             return JsonResponse(
                 {"errors": {"instagram_collaborators": f"{error} ({account.account_name})"}},

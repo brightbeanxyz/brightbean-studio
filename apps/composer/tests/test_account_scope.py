@@ -983,12 +983,46 @@ class InstagramSettingsTests(AccountScopeTestsBase):
         self.assertIn(":name=\"'instagram_collaborators_' + accId\"", html)
         self.assertIn('"collaborators": ["alpha", "beta"]', html)
 
-    def test_the_composer_posts_text_left_in_the_collaborator_input(self):
-        """A name the chip field refused stays in its input. It must still be
-        submitted, so the save above refuses it instead of scheduling the post
-        without that collaborator."""
+    def test_the_composer_posts_text_left_in_the_collaborator_input_separately(self):
+        """A name the chip field refused stays in its input. It posts in its own
+        field, so a save can refuse it while the chips field stays clean."""
         html = self.client.get(reverse("composer:compose", kwargs={"workspace_id": self.workspace.id})).content.decode()
 
-        self.assertIn(':value="submittedValue()"', html)
-        self.assertIn("(pending ? [...this.names, pending] : this.names).join(', ')", html)
-        self.assertIn("this.$refs.value.value = this.submittedValue();", html)
+        self.assertIn(":name=\"'instagram_collaborators_pending_' + accId\"", html)
+        self.assertIn(":value=\"names.join(', ')\"", html)
+        self.assertIn("this.$refs.pending.value = this.draft.trim();", html)
+
+    def test_a_save_with_collaborator_text_left_in_the_input_is_refused(self):
+        for pending in ("not..valid", "gamma"):
+            with self.subTest(pending=pending):
+                response = self.client.post(
+                    self.save_url,
+                    data=self._instagram_payload(collaborators="alpha", collaborators_pending=pending)
+                    | {"action": "schedule"},
+                )
+
+                self.assertEqual(response.status_code, 400)
+                error = response.json()["errors"]["instagram_collaborators"]
+                self.assertIn(pending, error)
+                self.assertIn(self.instagram.account_name, error)
+                self.instagram_pp.refresh_from_db()
+                self.assertNotIn("collaborators", self.instagram_pp.platform_extra or {})
+
+    def test_a_fourth_collaborator_left_in_the_input_gets_the_limit_error(self):
+        response = self.client.post(
+            self.save_url,
+            data=self._instagram_payload(collaborators="a b c", collaborators_pending="d"),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("up to 3 collaborators", response.json()["errors"]["instagram_collaborators"])
+
+    def test_autosave_stores_only_the_chips_and_ignores_the_input_text(self):
+        response = self.client.post(
+            self.autosave_url,
+            data=self._instagram_payload(collaborators="alpha", collaborators_pending="ali"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.instagram_pp.refresh_from_db()
+        self.assertEqual(self.instagram_pp.platform_extra.get("collaborators"), ["alpha"])
