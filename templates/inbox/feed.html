@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load humanize %}
+{% load humanize static %}
 
 {% block title %}Inbox - {{ workspace.name }} - Brightbean{% endblock %}
 
@@ -217,6 +217,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
 function inboxController() {
     return {
@@ -274,7 +275,9 @@ function inboxController() {
             const row = document.getElementById('msg-' + id);
             if (row) {
                 row.classList.add('is-active');
+                /* Opening marks the whole conversation read, so drop its "N new" too */
                 row.classList.remove('is-unread');
+                row.querySelector('[data-dm-new]')?.remove();
             }
             /* Switch to detail panel on mobile */
             if (window.innerWidth < 768) {

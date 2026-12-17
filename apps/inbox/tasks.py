@@ -22,6 +22,7 @@ from providers import get_provider
 from providers.exceptions import ProviderError, QuotaExceededError, TokenExpiredError
 from providers.google_errors import google_error_reasons
 
+from .conversations import inherit_dm_assignee
 from .models import InboxMessage, InboxSLAConfig
 from .sentiment import analyze_sentiment
 
@@ -654,6 +655,7 @@ class InboxSyncEngine:
         if created:
             obj.sentiment = analyze_sentiment(obj.body)
             obj.save(update_fields=["sentiment"])
+            inherit_dm_assignee(obj)
             if notify:
                 self._notify_new_message(obj)
 

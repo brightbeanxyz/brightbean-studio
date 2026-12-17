@@ -1,11 +1,21 @@
 {% extends "base.html" %}
-{% load humanize %}
+{% load humanize static %}
 
 {% block title %}{{ message.sender_name }} - Inbox - {{ workspace.name }} - Brightbean{% endblock %}
 
 {% block extra_head %}
 <style>
-    .inbox-detail-full { margin: -1.5rem; height: calc(100% + 3rem); }
+    /* Fill <main> edge to edge like the feed's .inbox-shell: the header and the
+       composer stay put and only the thread (#inbox-conversation-scroll) scrolls.
+       The wrapper's overflow must stay visible, or it clips the negative margins. */
+    .inbox-detail-full { margin: -0.75rem; height: calc(100% + 1.5rem); display: flex; flex-direction: column; overflow: hidden; }
+    :has(> .inbox-detail-full) { overflow: visible !important; }
+    @media (min-width: 640px) {
+        .inbox-detail-full { margin: -1rem; height: calc(100% + 2rem); }
+    }
+    @media (min-width: 1024px) {
+        .inbox-detail-full { margin: -1.5rem; height: calc(100% + 3rem); }
+    }
     .badge-pill {
         display: inline-flex; align-items: center; gap: 3px;
         font-size: 10px; font-weight: 600; padding: 2px 7px;
@@ -54,8 +64,12 @@
             Back to Inbox
         </a>
     </div>
-    <div id="inbox-detail-panel" class="flex-1" style="height: calc(100% - 41px);">
+    <div id="inbox-detail-panel" class="flex-1 min-h-0">
         {% include "inbox/partials/_message_panel.html" %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
 {% endblock %}
