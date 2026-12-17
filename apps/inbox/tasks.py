@@ -25,6 +25,7 @@ from providers.google_errors import google_error_reasons
 from .conversations import inherit_dm_assignee
 from .models import InboxMessage, InboxSLAConfig
 from .sentiment import analyze_sentiment
+from .youtube_cadence import YouTubeCadence
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,10 @@ logger = logging.getLogger(__name__)
 # account's genuinely-new first message still alerts instead of being swallowed.
 INBOX_BACKLOG_NOTIFY_WINDOW = timedelta(hours=1)
 _YOUTUBE_INBOX_REFRESH_WINDOW = timedelta(minutes=10)
+# Polls a capped routine YouTube read may take in all, the first included,
+# before the rest is left to the weekly deep sweep: 2,000 comment threads past
+# the first poll's 500, at the 30-minute floor.
+_YOUTUBE_ROUTINE_POLLS = 5
 
 # Platforms whose provider implements the ``deep`` walk. Only YouTube needs it:
 # it is the only one whose routine poll stops early to protect a shared budget,
@@ -224,9 +229,14 @@ class InboxSyncEngine:
 
     def sync_all(self):
         """Poll each connected account for new messages."""
-        accounts = SocialAccount.objects.filter(
-            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
-        ).select_related("workspace")
+        accounts = list(
+            SocialAccount.objects.filter(
+                connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+            ).select_related("workspace")
+        )
+        # Once per pass: each YouTube channel's interval depends on its comment
+        # volume and whether anyone uses its workspace (``youtube_cadence``).
+        cadence = YouTubeCadence.for_accounts(accounts)
 
         # One dict for the whole pass. Accounts overwhelmingly share a single
         # OAuth client, so without it the breaker costs a query per account to
@@ -245,7 +255,7 @@ class InboxSyncEngine:
 
         for account in accounts:
             try:
-                self._sync_account(account, quota_cache=quota_cache, spend=spend, budget=budget)
+                self._sync_account(account, quota_cache=quota_cache, spend=spend, budget=budget, cadence=cadence)
             except Exception:
                 logger.exception("Inbox sync failed for account %s", account.id)
 
@@ -255,24 +265,35 @@ class InboxSyncEngine:
                 ", ".join(f"{platform}={units}" for platform, units in sorted(spend.items())),
             )
 
-    def _poll_is_too_soon(self, account) -> bool:
-        """Whether this account's platform floor says to leave it alone this cycle.
+    def _poll_is_too_soon(self, account, cadence=None, min_poll_seconds=None) -> bool:
+        """Whether this account's interval says to leave it alone this cycle.
 
         The cycle runs every 5 minutes for everyone; this is what lets a
         platform with a shared daily budget opt out of most of those passes
-        without slowing the platforms that have no such limit.
+        without slowing the platforms that have no such limit. A YouTube
+        channel's interval comes from ``cadence`` when the cycle built one;
+        ``min_poll_seconds`` overrides both, for a poll someone is waiting on.
         """
-        minimum = settings.INBOX_PLATFORM_MIN_POLL_SECONDS.get(account.platform)
+        if min_poll_seconds is not None:
+            minimum = min_poll_seconds
+        elif cadence is not None and account.platform == "youtube":
+            minimum = cadence.interval_seconds(account)
+        else:
+            minimum = settings.INBOX_PLATFORM_MIN_POLL_SECONDS.get(account.platform)
         if not minimum or account.inbox_last_polled_at is None:
             return False
         return account.inbox_last_polled_at > timezone.now() - timedelta(seconds=minimum)
 
-    def _deep_sweep_due(self, account) -> bool:
+    def _deep_sweep_due(self, account, cadence=None) -> bool:
         """Whether this account is due a full walk of its comment history.
 
         A null stamp is *not* due: this account is still importing its initial
-        history through a separate, resumable cursor.
+        history through a separate, resumable cursor. Nor is a channel whose
+        workspace nobody uses: the sweep finds late replies for a person to
+        answer, and there is none; it resumes once someone is back.
         """
+        if cadence is not None and not cadence.workspace_used(account):
+            return False
         if (
             account.platform not in _DEEP_SWEEP_PLATFORMS
             or account.inbox_last_deep_sweep_at is None
@@ -305,6 +326,7 @@ class InboxSyncEngine:
         started_at=None,
         next_page_token: str | None = None,
         instagram_dm_poll_state: dict | None = None,
+        routine_state: tuple[str, object, int, object] | None = None,
     ) -> None:
         """Record that this account has been polled, so the floor can hold it off.
 
@@ -316,6 +338,7 @@ class InboxSyncEngine:
 
         ``imported`` gates the sweep baseline. A capped walk stores its cursor
         instead of claiming completion; a failure cannot advance either.
+        ``routine_state`` is a routine YouTube poll's ``(cursor, since, polls, newest)``.
         """
         now = timezone.now()
         fields = ["inbox_last_polled_at"]
@@ -323,6 +346,16 @@ class InboxSyncEngine:
         if imported and account.platform == "instagram" and instagram_dm_poll_state is not None:
             account.instagram_dm_poll_state = instagram_dm_poll_state
             fields.append("instagram_dm_poll_state")
+        if routine_state is not None:
+            (
+                account.inbox_routine_cursor,
+                account.inbox_routine_since,
+                account.inbox_routine_polls,
+                account.inbox_routine_newest,
+            ) = routine_state
+            fields.extend(
+                ["inbox_routine_cursor", "inbox_routine_since", "inbox_routine_polls", "inbox_routine_newest"]
+            )
         if imported and account.platform == "youtube":
             if deep:
                 sweep_start = account.inbox_deep_sweep_started_at or started_at
@@ -347,11 +380,27 @@ class InboxSyncEngine:
             fields.append("inbox_last_deep_sweep_at")
         account.save(update_fields=[*fields, "updated_at"])
 
-    def _sync_account(self, account, *, quota_cache=None, spend=None, budget=None):
-        """Sync messages for a single social account."""
+    def _sync_account(
+        self,
+        account,
+        *,
+        quota_cache=None,
+        spend=None,
+        budget=None,
+        cadence=None,
+        min_poll_seconds=None,
+        respect_cap=False,
+    ):
+        """Sync messages for a single social account.
+
+        ``min_poll_seconds`` marks a poll someone is waiting on (opening the
+        inbox): it replaces the routine interval and is exempt from the daily
+        inbox cap, which exists to stop polls nobody asked for, unless
+        ``respect_cap`` (an API or MCP read, which a script may repeat).
+        """
         from apps.publisher.engine import _resolve_publish_credentials
 
-        if self._poll_is_too_soon(account):
+        if self._poll_is_too_soon(account, cadence, min_poll_seconds):
             return
 
         try:
@@ -381,6 +430,8 @@ class InboxSyncEngine:
                 blocked_until.isoformat(),
             )
             return
+        if (min_poll_seconds is None or respect_cap) and self._daily_cap_reached(account, credential):
+            return
 
         last_msg = (
             InboxMessage.objects.filter(social_account=account)
@@ -401,7 +452,7 @@ class InboxSyncEngine:
         # account would inherit whatever the previous one spent.
         provider.reset_quota_counter()
 
-        deep = self._deep_sweep_due(account) and self._claim_deep_sweep(budget)
+        deep = self._deep_sweep_due(account, cadence) and self._claim_deep_sweep(budget)
         poll_started_at = timezone.now()
         # The sweep exists to find what the routine poll's early exit missed —
         # which is, by definition, older than the newest message already
@@ -409,9 +460,37 @@ class InboxSyncEngine:
         # messages out again after paying for the whole walk, leaving a sweep
         # that costs everything and recovers nothing. The window that matters is
         # "since we last walked the history", so use that.
-        since = account.inbox_last_deep_sweep_at if deep else last_msg
-        page_token = (account.inbox_deep_sweep_cursor or None) if deep else None
+        # A routine poll reads down to the newest stored message (less the
+        # provider's lookback) and stops at its page cap. One that stops there
+        # starts a walk: the next polls resume from the page it stopped on,
+        # from the same "since" (``None`` included): read from the newest
+        # message instead, which the capped poll just stored, they would skip
+        # what lies between, and those comments would wait for the weekly deep
+        # sweep. A walk with no page is one whose resumed poll failed: it
+        # starts again from the top, and the failure counts against its polls.
+        #
+        # When a walk ends, the next poll reads from the newest message of the
+        # walk's FIRST poll, not from the newest stored: a resumed, older page
+        # can hold a reply newer than a top-level comment posted after that
+        # first poll, which the reply would hide.
+        routine = account.platform == "youtube" and not deep and account.inbox_last_deep_sweep_at is not None
+        walking = routine and account.inbox_routine_polls > 0
+        if deep:
+            since = account.inbox_last_deep_sweep_at
+            page_token = account.inbox_deep_sweep_cursor or None
+        elif walking:
+            since = account.inbox_routine_since
+            page_token = account.inbox_routine_cursor or None
+        else:
+            since = (account.inbox_routine_newest if routine else None) or last_msg
+            page_token = None
+        # Read before the poll: a channel whose history is imported has no
+        # backlog left, so a routine poll's first comment is news, however long
+        # ago it came. Not a deep sweep's: it finds late, old replies, which
+        # notify only when recent, as before.
+        imported_before = account.platform == "youtube" and account.inbox_last_deep_sweep_at is not None and not deep
         next_page_token = None
+        routine_page_token = None
         history_message_ids: set[int] = set()
 
         try:
@@ -419,6 +498,7 @@ class InboxSyncEngine:
                 messages = self._get_youtube_messages(account, provider, since, deep=deep, page_token=page_token)
                 if messages is not None:
                     next_page_token = getattr(messages, "next_page_token", None)
+                    routine_page_token = next_page_token if routine else None
                     if account.inbox_initial_backfill_cursor and self._claim_deep_sweep(budget):
                         history = self._get_youtube_messages(
                             account, provider, None, page_token=account.inbox_initial_backfill_cursor
@@ -451,7 +531,9 @@ class InboxSyncEngine:
                 status,
                 reason,
             )
-            self._mark_polled(account)
+            # A 400 on a resumed poll is YouTube refusing its page token: the
+            # poll's other parameters are the ones a poll from the top sends.
+            self._mark_polled(account, routine_state=self._restart_routine(account, walking, drop_page=status == 400))
             return
         except Exception:
             logger.exception(
@@ -459,14 +541,14 @@ class InboxSyncEngine:
                 account.id,
                 account.platform,
             )
-            self._mark_polled(account)
+            self._mark_polled(account, routine_state=self._restart_routine(account, walking, drop_page=False))
             return
         finally:
             # In a finally because a call that failed partway still bought the
             # pages it read before the failure, and a tally that only counted
             # successes would understate the day's spend exactly when it
             # matters most.
-            self._record_spend(provider, account, spend)
+            self._record_spend(provider, account, spend, credential=credential)
 
         if messages is None:
             self._mark_polled(account)
@@ -482,7 +564,7 @@ class InboxSyncEngine:
             # messages: a long-quiet account's first real message also looks like
             # a backlog, so a blanket mute would silently swallow it.
             # backfill_inbox seeds explicit history silently (notify=False).
-            is_backlog = msg.message_type not in seen_types
+            is_backlog = msg.message_type not in seen_types and not imported_before
             notify_new = (not is_backlog or _is_recent(msg.timestamp)) and id(msg) not in history_message_ids
             self._upsert_message(
                 account,
@@ -491,6 +573,22 @@ class InboxSyncEngine:
                 related_post_id=related_posts.get(_related_post_key(msg.extra)),
             )
 
+        routine_state = None
+        if routine:
+            polls = (account.inbox_routine_polls if walking else 0) + 1
+            if walking:
+                newest = account.inbox_routine_newest
+            else:
+                newest = max((m.timestamp for m in messages if m.timestamp), default=None)
+            if routine_page_token and polls < _YOUTUBE_ROUTINE_POLLS:
+                routine_state = (routine_page_token, since, polls, newest)
+            elif walking:
+                # The walk is over (caught up, or given up after its last
+                # poll): the next poll reads from its first poll's newest.
+                routine_state = ("", None, 0, newest)
+            else:
+                routine_state = ("", None, 0, None)
+
         self._mark_polled(
             account,
             deep=deep,
@@ -498,20 +596,61 @@ class InboxSyncEngine:
             started_at=poll_started_at,
             next_page_token=next_page_token,
             instagram_dm_poll_state=getattr(messages, "poll_state", None),
+            routine_state=routine_state,
         )
 
-    def _record_spend(self, provider, account, spend) -> None:
+    @staticmethod
+    def _restart_routine(account, walking: bool, *, drop_page: bool) -> tuple[str, object, int, object] | None:
+        """After a poll of a walk fails: keep the walk and count the poll.
+
+        Counted, a walk whose polls keep failing still ends. Only a page token
+        YouTube refused (``drop_page``) is dropped, so the next poll starts from
+        the top under the same since: any other failure (a network error, an
+        outage) resumes from the same page instead of buying again the pages
+        already read.
+        """
+        if not walking:
+            return None
+        polls = account.inbox_routine_polls + 1
+        if polls >= _YOUTUBE_ROUTINE_POLLS:
+            return ("", None, 0, account.inbox_routine_newest)
+        cursor = "" if drop_page else account.inbox_routine_cursor
+        return (cursor, account.inbox_routine_since, polls, account.inbox_routine_newest)
+
+    def _record_spend(self, provider, account, spend, *, credential=None) -> None:
         """Add what this account's poll cost to the cycle's running total.
 
         Reads ``last_call_quota_units``, which providers that meter a shared
         budget set and the rest leave at zero — so platforms without one simply
-        never appear in the tally.
+        never appear in the tally. YouTube's spend is also booked against the
+        quota day, which is what ``_daily_cap_reached`` reads.
         """
-        if spend is None:
-            return
         units = getattr(provider, "last_call_quota_units", 0) or 0
-        if units:
+        if not units:
+            return
+        if spend is not None:
             spend[account.platform] = spend.get(account.platform, 0) + units
+        if account.platform == "youtube" and credential is not None and isinstance(units, int):
+            try:
+                quota.book_spend(account.platform, credential, "inbox", units)
+            except Exception:
+                logger.exception("Could not book inbox quota spend for account %s", account.id)
+
+    def _daily_cap_reached(self, account, credential) -> bool:
+        """Whether routine YouTube polls have spent today's inbox share.
+
+        The share (``INBOX_YOUTUBE_DAILY_UNITS``) leaves the rest of the
+        project's daily budget to publishing, thumbnails, analytics and the
+        compliance checks, which fail until midnight Pacific once it is gone.
+        """
+        cap = settings.INBOX_YOUTUBE_DAILY_UNITS
+        if account.platform != "youtube" or not cap:
+            return False
+        spent = quota.spent_today(account.platform, credential, "inbox")
+        if spent < cap:
+            return False
+        logger.info("Inbox poll skipped for account %s: %s inbox units spent today (cap %s)", account.id, spent, cap)
+        return True
 
     def _get_youtube_messages(self, account, provider, since, *, deep: bool = False, page_token: str | None = None):
         """Refresh a stale YouTube token, with one auth retry and no backfill fan-out.
@@ -729,6 +868,77 @@ class InboxSyncEngine:
 # schedule by apps.inbox.apps.InboxConfig. Polling is the always-on baseline
 # documented in architecture.md (webhooks, where configured, supplement it).
 INBOX_SYNC_INTERVAL_SECONDS = 5 * 60  # every 5 minutes
+# Queue priority of a sync someone opening the inbox waits on (default tasks: 0).
+_OPEN_SYNC_PRIORITY = 10
+
+
+def _open_sync_accounts(workspace_id, account_ids=None):
+    accounts = SocialAccount.objects.filter(
+        workspace_id=workspace_id,
+        platform="youtube",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+    )
+    if account_ids is not None:
+        accounts = accounts.filter(pk__in=account_ids)
+    return accounts
+
+
+@background(schedule=0)
+def sync_workspace_inbox_now(workspace_id: str, account_ids: list[str] | None = None, respect_cap: bool = False):
+    """Poll this workspace's YouTube channels now, for someone opening the inbox.
+
+    Routine polls of a quiet channel can be hours apart (``youtube_cadence``);
+    this is what keeps that invisible. It skips a channel polled in the last
+    ``INBOX_OPEN_SYNC_MIN_SECONDS`` and is not held by the daily inbox cap
+    unless ``respect_cap``. ``account_ids`` limits it to the channels an API
+    key may read.
+
+    It advances one history walk (a first import or a deep sweep) per run:
+    each run stamps the poll clock, and a workspace read more often than its
+    routine interval would otherwise hold the routine cycle, which is where
+    those walks advance, off for good.
+    """
+    engine = InboxSyncEngine()
+    budget = [1]
+    for account in _open_sync_accounts(workspace_id, account_ids).select_related("workspace"):
+        try:
+            engine._sync_account(
+                account,
+                budget=budget,
+                min_poll_seconds=settings.INBOX_OPEN_SYNC_MIN_SECONDS,
+                respect_cap=respect_cap,
+            )
+        except Exception:
+            logger.exception("Inbox sync on open failed for account %s", account.id)
+
+
+def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = False) -> bool:
+    """Queue ``sync_workspace_inbox_now`` when one of the workspace's channels is due.
+
+    Called on opening the inbox in the web app, and on the first page of an
+    API or MCP list, which pass the channels the key may read and
+    ``respect_cap``: a script polling the list must not spend past the daily
+    inbox share the way a person opening the page may. Checks first, so a
+    read inside the floor costs one query and no task; a burst of reads
+    queues one task, since ``remove_existing_tasks`` replaces the last.
+    Returns whether it queued one.
+    """
+    try:
+        ids = sorted(str(pk) for pk in account_ids) if account_ids is not None else None
+        due = _open_sync_accounts(workspace_id, ids).exclude(
+            inbox_last_polled_at__gt=timezone.now() - timedelta(seconds=settings.INBOX_OPEN_SYNC_MIN_SECONDS)
+        )
+        if not due.exists():
+            return False
+        # Ahead of queued routine work on the one general worker slot: someone
+        # may be waiting on it (the web page reloads its list once it is done).
+        sync_workspace_inbox_now(
+            str(workspace_id), ids, respect_cap, priority=_OPEN_SYNC_PRIORITY, remove_existing_tasks=True
+        )
+        return True
+    except Exception:
+        logger.exception("Could not queue an inbox sync for workspace %s", workspace_id)
+        return False
 
 
 @background(schedule=0)

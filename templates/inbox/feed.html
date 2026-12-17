@@ -181,6 +181,13 @@
             <div class="flex-1 overflow-y-auto" id="inbox-message-list">
                 {% include "inbox/partials/_message_list.html" %}
             </div>
+            {% if inbox_sync_queued_at %}
+            <!-- Until the sync this page's opening queued is done; then the list reloads. -->
+            <div hidden aria-hidden="true"
+                 hx-get="{% url 'inbox:sync_status' workspace_id=workspace.id %}?since={{ inbox_sync_queued_at }}"
+                 hx-trigger="every 5s"
+                 hx-swap="none"></div>
+            {% endif %}
 
             <!-- Bulk action bar -->
             <div x-show="selectedCount > 0" x-cloak class="bulk-bar">
@@ -219,6 +226,13 @@
 {% block extra_js %}
 <script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
+document.body.addEventListener('inboxSynced', () => {
+    htmx.ajax('GET', window.location.pathname + window.location.search, {
+        target: '#inbox-message-list',
+        swap: 'innerHTML',
+    });
+});
+
 function inboxController() {
     return {
         activePanel: 'list',
