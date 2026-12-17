@@ -20,6 +20,9 @@ from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 
 from . import services as inbox_services
+from .context import dm_app_link
+from .context import refresh as refresh_context
+from .context import stored_items as stored_context_items
 from .conversations import (
     annotate_dm_conversations,
     build_dm_conversation_thread,
@@ -51,6 +54,8 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 MESSAGES_PER_PAGE = 50
+# Attachment types shown as the message's context (what it shares or answers) instead.
+CONTEXT_ATTACHMENT_TYPES = ("share", "story_mention", "ig_reel", "reel", "ig_post", "template", "fallback")
 
 
 def _detail_context(workspace, message, *, actor=None):
@@ -83,7 +88,15 @@ def _detail_context(workspace, message, *, actor=None):
             + [("note", n, n.created_at) for n in notes],
             key=lambda x: x[2],
         )
+    # What the item answers: kept on each message, worked out now for the open one if missing or stale.
+    message.context_items = refresh_context(message)
+    for entry in thread:
+        if entry[0] == "inbound":
+            same = entry[1].pk == message.pk
+            entry[1].context_items = message.context_items if same else stored_context_items(entry[1])
     return {
+        "dm_app_link": dm_app_link(message),
+        "context_attachment_types": CONTEXT_ATTACHMENT_TYPES,
         "workspace": workspace,
         "message": message,
         "thread": thread,

@@ -1408,6 +1408,9 @@ def _get_inbox_message(args: dict, context: dict[str, Any]) -> dict:
     if "message_id" not in args:
         raise JsonRpcError(INVALID_PARAMS, "message_id is required")
     message = _get_inbox_message_for_key(context["api_key"], args["message_id"])
+    from apps.inbox.context import refresh  # fill in what it answers if missing or stale
+
+    refresh(message)
     return _wrap_text(_serialize_inbox_message(message))
 
 
@@ -1416,7 +1419,8 @@ register_tool(
         name="get_inbox_message",
         description=(
             "Retrieve one inbox message by ID, including its full reply thread and any draft "
-            "replies. Returns 'Inbox message not found' for IDs outside this key's workspace or "
+            "replies, and `context`: what it answers (the post it is on, the comment it replies to, or the "
+            "story, shared post or message a DM answers). Returns 'Inbox message not found' for IDs outside this key's workspace or "
             "account allowlist (same as a truly nonexistent ID). Requires the use_inbox permission."
         ),
         input_schema={

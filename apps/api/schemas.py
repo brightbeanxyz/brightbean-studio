@@ -756,6 +756,18 @@ class InboxReplyEligibilityResponse(Schema):
         return _serialize_utc_z(value)
 
 
+class InboxContextItemResponse(Schema):
+    """What an inbox item answers (the post, parent comment, story, shared post or quoted DM)."""
+
+    role: str = Field(description="post, parent, mention, story, share or quoted.")
+    label: str = ""
+    text: str = ""
+    author: str = ""
+    image: str = ""
+    video: str = ""
+    link: str = ""
+
+
 class InboxMessageResponse(Schema):
     """An inbound comment / mention / DM / review in the unified inbox."""
 
@@ -774,6 +786,11 @@ class InboxMessageResponse(Schema):
     created_at: dt.datetime
     replies: list[InboxReplyResponse] = Field(default_factory=list)
     attachments: list[InboxAttachmentResponse] = Field(default_factory=list)
+    context: list[InboxContextItemResponse] = Field(
+        default_factory=list,
+        description="What this item answers: the post it is on, the comment it replies to, "
+        "or the story, shared post or message a DM answers.",
+    )
     reply_eligibility: InboxReplyEligibilityResponse = Field(
         description="Platform and reply-window eligibility for REST/MCP. Sending also requires reply_from_inbox permission."
     )
@@ -809,8 +826,16 @@ class InboxMessageResponse(Schema):
             created_at=message.created_at,
             replies=replies,
             attachments=message.attachments,
+            context=_inbox_context_items(message),
             reply_eligibility=reply_eligibility(message),
         )
+
+
+def _inbox_context_items(message) -> list[InboxContextItemResponse]:
+    from apps.inbox.context import stored_items
+
+    fields = InboxContextItemResponse.model_fields
+    return [InboxContextItemResponse(**{k: str(v) for k, v in i.items() if k in fields}) for i in stored_items(message)]
 
 
 class InboxMessagesListResponse(Schema):
