@@ -11,6 +11,7 @@ from apps.approvals import services as approval_services
 from apps.approvals.models import ApprovalAction, PostComment
 from apps.common.htmx import toast_response
 from apps.composer.models import Post
+from apps.composer.services import annotate_channel_media
 from apps.members.models import WorkspaceMembership
 
 from .decorators import portal_auth_required
@@ -171,6 +172,8 @@ def portal_approval_queue(request):
         post.client_pending = "pending_client" in child_statuses
         post.client_on_hold = "on_hold" in child_statuses
         post.client_approved = "approved" in child_statuses
+    # Show the media each channel publishes, not only the post's attachments.
+    annotate_channel_media(all_posts, workspace)
 
     return render(
         request,
