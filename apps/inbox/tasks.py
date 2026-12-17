@@ -45,6 +45,26 @@ _DEEP_SWEEP_PLATFORMS = ("youtube",)
 _DEEP_SWEEPS_PER_CYCLE = 1
 
 
+# A LinkedIn comment URN ends in the comment's bare numeric id, which is what
+# the inbox stored before it keyed LinkedIn comments on the URN.
+_LINKEDIN_COMMENT_URN = re.compile(r"^urn:li:comment:\(.+,(\d+)\)$")
+
+
+def _legacy_platform_message_id(account, platform_message_id: str) -> str | None:
+    """The id an older poll may have stored this message under, if it differs.
+
+    LinkedIn's versioned comments endpoint has no ``$URN``, so its comments
+    were stored under the bare numeric ``id`` until the poll switched to the
+    comment URN. Matching only the URN would import each of them again as a
+    new, unread message, with the replies and assignment left on the old row.
+    """
+    if account.platform in ("linkedin_personal", "linkedin_company"):
+        match = _LINKEDIN_COMMENT_URN.match(platform_message_id or "")
+        if match:
+            return match.group(1)
+    return None
+
+
 def _provider_failure_details(exc: Exception) -> tuple[int | None, str]:
     """Return safe diagnostics without logging provider payloads or credentials."""
     status = getattr(exc, "status_code", None)
@@ -604,6 +624,19 @@ class InboxSyncEngine:
             defaults["api_refreshed_at"] = timezone.now()
         if related_post_id:
             defaults["related_post_id"] = related_post_id
+
+        legacy_id = _legacy_platform_message_id(account, msg.platform_message_id)
+        if (
+            legacy_id
+            and not InboxMessage.objects.filter(
+                social_account=account, platform_message_id=msg.platform_message_id
+            ).exists()
+        ):
+            # Re-key the old row in place, so it is updated below rather than
+            # duplicated, and keeps its replies, status and assignment.
+            InboxMessage.objects.filter(social_account=account, platform_message_id=legacy_id).update(
+                platform_message_id=msg.platform_message_id
+            )
 
         obj, created = InboxMessage.objects.select_for_update().get_or_create(
             social_account=account,

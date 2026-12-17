@@ -317,6 +317,17 @@ class ResolvePublishCredentialsTest(SimpleTestCase):
         self.assertEqual(credentials["page_id"], "page-1")
 
     @patch("apps.publisher.engine.resolve_platform_credentials", return_value={"client_id": "id"})
+    def test_linkedin_company_credentials_include_the_page_organization_id(self, _mock_resolve):
+        account = MagicMock()
+        account.platform = "linkedin_company"
+        account.account_platform_id = "98765"
+        account.workspace.organization_id = "org-1"
+
+        credentials = _resolve_publish_credentials(account)
+
+        self.assertEqual(credentials["organization_id"], "98765")
+
+    @patch("apps.publisher.engine.resolve_platform_credentials", return_value={"client_id": "id"})
     def test_instagram_credentials_include_selected_ig_user_id(self, _mock_resolve):
         account = MagicMock()
         account.platform = "instagram"

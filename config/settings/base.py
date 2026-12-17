@@ -644,7 +644,21 @@ PUBLISHER_MAX_CONCURRENT_PLATFORM_PUBLISHES = env.int("PUBLISHER_MAX_CONCURRENT_
 # sidesteps apps.common.background.register_recurring_task, which SKIPS an
 # already-registered task, so editing an interval constant would change nothing
 # on a deployment that has run before.)
-INBOX_PLATFORM_MIN_POLL_SECONDS = {"youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800)}
+#
+# A LinkedIn Company Page poll lists the Page's 5 latest posts and reads each
+# one's comments, plus one /rest probe that may 403 before the /v2 fallback:
+# at most 7 requests while no post has over 100 comments. LinkedIn's
+# Community Management Development tier allows 100 requests per member and 500
+# per app per day (reset at midnight UTC), and publishing, first comments,
+# replies and analytics draw on the same member's allowance. Every 3 hours is
+# 8 polls, at most 56 requests a day per Page, which leaves the member over
+# 40 for everything else and fits about 8 Pages in the app's 500. (Every 15
+# minutes would be 672.) LinkedIn does not publish Standard-tier limits; a
+# deployment on that tier can lower this through the env var.
+INBOX_PLATFORM_MIN_POLL_SECONDS = {
+    "youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800),
+    "linkedin_company": env.int("INBOX_LINKEDIN_COMPANY_MIN_POLL_SECONDS", default=3 * 60 * 60),
+}
 
 # How often an account's entire comment history is walked. The routine poll
 # stops early to protect the budget, which means a reply to a thread older than
