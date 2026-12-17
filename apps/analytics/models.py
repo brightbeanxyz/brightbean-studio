@@ -130,3 +130,31 @@ class ProviderQuotaBlock(models.Model):
     def __str__(self) -> str:
         scope = f"/{self.quota_scope}" if self.quota_scope else ""
         return f"{self.platform}{scope} blocked until {self.blocked_until:%Y-%m-%d %H:%M}"
+
+
+class ProviderQuotaSpend(models.Model):
+    """Units one consumer spent from a platform's daily quota, per quota day.
+
+    YouTube's Data API grants a daily budget to the Google Cloud project behind
+    the OAuth client: every channel of the deployment, and publishing, the
+    inbox, analytics and compliance checks all draw on it. Booking what the inbox
+    spends lets it stop at its own share (``INBOX_YOUTUBE_DAILY_UNITS``) instead
+    of polling until Google refuses, after which thumbnails and checks fail
+    until the reset too.
+
+    Same grain as ``ProviderQuotaBlock``: the credential, never the account.
+    ``day`` is the quota day, US/Pacific, the clock Google resets on.
+    """
+
+    platform = models.CharField(max_length=30)
+    credential_key = models.CharField(max_length=64)
+    consumer = models.CharField(max_length=30)
+    day = models.DateField()
+    units = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "analytics_provider_quota_spend"
+        unique_together = [("platform", "credential_key", "consumer", "day")]
+
+    def __str__(self) -> str:
+        return f"{self.platform}/{self.consumer} {self.day}: {self.units}"

@@ -171,6 +171,12 @@ def _date_filter_value(request, name):
 def inbox_feed(request, workspace_id):
     """Main inbox feed with filtering, pagination, and split-panel layout."""
     workspace = _get_workspace(request, workspace_id)
+    if not request.htmx:
+        # Opening the inbox, not a filter or page change inside it: catch up
+        # channels whose routine poll may be hours away (``youtube_cadence``).
+        from .tasks import request_inbox_sync
+
+        request_inbox_sync(workspace.id)
 
     qs = InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to")
 

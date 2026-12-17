@@ -195,6 +195,16 @@ class TestListAndRead:
         ids = {m["id"] for m in r.json()["messages"]}
         assert ids == {str(message.id)}
 
+    def test_reading_the_first_page_asks_for_a_sync_and_later_pages_do_not(self, api, message):
+        from apps.api.pagination import encode_offset_cursor
+
+        with patch("apps.inbox.tasks.request_inbox_sync") as sync:
+            api.get("/api/v1/inbox/")
+            sync.assert_called_once_with(message.workspace_id)
+            sync.reset_mock()
+            api.get(f"/api/v1/inbox/?cursor={encode_offset_cursor(50)}")
+            sync.assert_not_called()
+
     def test_list_status_filter_validates(self, api, message):
         r = api.get("/api/v1/inbox/?status=bogus")
         assert r.status_code == 422

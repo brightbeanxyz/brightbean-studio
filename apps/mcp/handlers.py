@@ -1329,6 +1329,13 @@ def _list_inbox_messages(args: dict, context: dict[str, Any]) -> dict:
     except ValueError as exc:
         raise JsonRpcError(INVALID_PARAMS, "cursor is not a valid pagination cursor") from exc
 
+    if offset == 0:
+        # An agent reading the inbox from the top is someone waiting on it;
+        # catch up channels whose routine poll may be hours away.
+        from apps.inbox.tasks import request_inbox_sync
+
+        request_inbox_sync(api_key.workspace_id)
+
     qs = _visible_inbox_qs(api_key).prefetch_related("replies__author")
     if status:
         qs = qs.filter(status=status)

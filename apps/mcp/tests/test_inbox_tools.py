@@ -181,6 +181,11 @@ class TestInboxReadTools:
         assert len(data["messages"]) == 1
         assert data["messages"][0]["replies"][0]["body"] == "a draft"
 
+    def test_list_inbox_messages_asks_for_a_sync(self, full_client, message):
+        with patch("apps.inbox.tasks.request_inbox_sync") as sync:
+            _call(full_client, "list_inbox_messages", {})
+        sync.assert_called_once_with(message.workspace_id)
+
     def test_list_excludes_non_allowlisted_account(self, full_client, message, other_account):
         InboxMessage.objects.create(
             workspace=other_account.workspace,

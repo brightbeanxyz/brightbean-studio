@@ -117,6 +117,13 @@ def list_messages(
     except ValueError as exc:
         raise HttpError(422, "cursor is not a valid pagination cursor") from exc
 
+    if offset == 0:
+        # A client reading the inbox from the top is someone waiting on it;
+        # catch up channels whose routine poll may be hours away.
+        from apps.inbox.tasks import request_inbox_sync
+
+        request_inbox_sync(request.api_key.workspace_id)  # type: ignore[attr-defined]
+
     qs = _visible_messages_qs(request).prefetch_related("replies__author")
     if status:
         qs = qs.filter(status=status)
