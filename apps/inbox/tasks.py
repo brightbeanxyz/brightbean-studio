@@ -795,6 +795,7 @@ class InboxSyncEngine:
             obj.sentiment = analyze_sentiment(obj.body)
             obj.save(update_fields=["sentiment"])
             inherit_dm_assignee(obj)
+            queue_inbox_context(obj)
             if notify:
                 self._notify_new_message(obj)
 
@@ -939,6 +940,22 @@ def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = Fa
     except Exception:
         logger.exception("Could not queue an inbox sync for workspace %s", workspace_id)
         return False
+
+
+@background(schedule=0)
+def fill_inbox_context(message_id: str):
+    """Work out what a new inbox item answers, off the request path."""
+    from .context import refresh
+
+    message = InboxMessage.objects.select_related("social_account", "related_post").filter(pk=message_id).first()
+    if message is not None:
+        refresh(message, force=True)
+
+
+def queue_inbox_context(message) -> None:
+    """Queue ``fill_inbox_context`` once the new row is committed."""
+    message_id = str(message.pk)
+    transaction.on_commit(lambda: fill_inbox_context(message_id))
 
 
 @background(schedule=0)

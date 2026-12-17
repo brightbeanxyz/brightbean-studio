@@ -269,6 +269,14 @@ class SocialProvider(ABC):
         """Fetch inbox messages (comments, mentions, DMs)."""
         raise NotImplementedError(f"{self.platform_name} does not support inbox")
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """What an inbox item answers: the post, parent comment, story or shared post.
+
+        Items are built with ``providers.inbox_context.item``. Best effort: a
+        platform that can't say returns an empty list.
+        """
+        return []
+
     def reply_to_message(
         self,
         access_token: str,

@@ -488,9 +488,10 @@ def _create_if_new(
         defaults=defaults,
     )
     if created:
-        from .tasks import InboxSyncEngine
+        from .tasks import InboxSyncEngine, queue_inbox_context
 
         inherit_dm_assignee(obj)
+        queue_inbox_context(obj)
         InboxSyncEngine()._notify_new_message(obj)
 
 

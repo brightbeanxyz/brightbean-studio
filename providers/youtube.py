@@ -444,6 +444,19 @@ class YouTubeProvider(SocialProvider):
     # Inbox
     # ------------------------------------------------------------------
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """The video and the comment an inbox item answers (1 quota unit each)."""
+        from .inbox_context import youtube_context
+
+        return youtube_context(
+            self._request,
+            base_url=API_BASE,
+            access_token=access_token,
+            message_type=message_type,
+            extra=extra,
+            platform=self.platform_name,
+        )
+
     def get_messages(
         self,
         access_token: str,

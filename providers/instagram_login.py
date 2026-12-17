@@ -551,6 +551,20 @@ class InstagramLoginProvider(SocialProvider):
     # Inbox
     # ------------------------------------------------------------------
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """The post, parent comment, mention or story an item answers."""
+        from .inbox_context import instagram_context
+
+        return instagram_context(
+            self._request,
+            base_url=API_BASE,
+            ig_user_id=str(self.credentials.get("ig_user_id") or self.credentials.get("user_id") or ""),
+            access_token=access_token,
+            message_type=message_type,
+            extra=extra,
+            platform=self.platform_name,
+        )
+
     def get_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
         """Poll DMs and comments, letting either half fail on its own.
 
@@ -593,7 +607,9 @@ class InstagramLoginProvider(SocialProvider):
         )
 
     def _fetch_direct_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
-        params: dict = {"fields": "id,participants,messages{id,message,from,created_time,attachments}"}
+        params: dict = {
+            "fields": "id,participants,messages{id,message,from,created_time,attachments,shares,story,reply_to}"
+        }
         if since:
             params["since"] = int(since.timestamp())
 

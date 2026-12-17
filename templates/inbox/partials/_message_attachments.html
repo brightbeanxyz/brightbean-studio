@@ -1,4 +1,4 @@
-{% for attachment in attachments %}
+{% for attachment in attachments %}{% if attachment.type not in context_attachment_types %}
 <div class="mt-3 first:mt-0" data-inbox-attachment>
     {% if not attachment.url %}
     <p class="text-sm text-stone-500">{{ attachment.type|title }} attachment unavailable.</p>
@@ -13,4 +13,4 @@
     {% endif %}
     {% if attachment.url %}<p class="text-xs text-stone-500 mt-1" data-attachment-hint hidden>If the attachment is unavailable, open the conversation in Instagram.</p>{% endif %}
 </div>
-{% endfor %}
+{% endif %}{% endfor %}

@@ -78,7 +78,46 @@ def dm_extra(message: dict, *, sender_id: str, conversation_id: str = "") -> dic
         "attachments": normalize_attachments(message.get("attachments", [])),
         "is_deleted": bool(message.get("is_deleted")),
         "is_unsupported": bool(message.get("is_unsupported")),
+        # What the message answers or shares (inbox context).
+        "dm_context": dm_context_fields(message),
     }
+
+
+def _links(value) -> list[dict]:
+    if isinstance(value, dict):
+        value = value.get("data", [])
+    out = []
+    for share in value if isinstance(value, list) else []:
+        if isinstance(share, dict):
+            out.append({k: str(share.get(k) or "")[:1000] for k in ("link", "name", "description") if share.get(k)})
+    return [share for share in out if share]
+
+
+def dm_context_fields(message: dict) -> dict:
+    """The polled ``shares``, ``story`` and ``reply_to``fields, links and ids only."""
+    context: dict = {}
+    shares = _links(message.get("shares"))
+    if shares:
+        context["shares"] = shares
+    story = message.get("story")
+    if isinstance(story, dict):
+        context["story"] = {
+            key: {
+                "link": str((story.get(key) or {}).get("link") or ""),
+                "id": str((story.get(key) or {}).get("id") or ""),
+            }
+            for key in ("reply_to", "mention")
+            if isinstance(story.get(key), dict)
+        }
+    reply_to = message.get("reply_to")
+    if isinstance(reply_to, dict) and (reply_to.get("mid") or reply_to.get("id")):
+        context["reply_to"] = {"mid": str(reply_to.get("mid") or reply_to.get("id"))}
+    return context
+
+
+# Ask for what a DM answers too. Messenger has no story or reply_to.
+INSTAGRAM_DM_FIELDS = "id,message,from,created_time,attachments,shares,story,reply_to"
+MESSENGER_DM_FIELDS = "id,message,from,created_time,attachments,shares"
 
 
 def validate_instagram_text(text: str, *, platform: str) -> None:
@@ -248,7 +287,7 @@ def fetch_instagram_page_messages(
         try:
             data = page(
                 f"{base_url}/{convo_id}/messages",
-                {"fields": "id,message,from,created_time,attachments"},
+                {"fields": INSTAGRAM_DM_FIELDS},
                 message_after,
             )
         except httpx.TimeoutException:
