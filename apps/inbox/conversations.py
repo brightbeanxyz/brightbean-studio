@@ -97,8 +97,8 @@ def annotate_dm_conversations(messages, workspace) -> list:
         )
         stats = {(account_id, handle): (total, unread) for account_id, handle, total, unread in rows}
     for message in messages:
-        key = (message.social_account_id, peers[message.pk]) if peers[message.pk] else None
-        total, unread = stats.get(key, (1, 0))
+        peer = peers[message.pk]
+        total, unread = stats.get((message.social_account_id, peer), (1, 0)) if peer else (1, 0)
         message.dm_thread_count = total
         message.dm_unread_count = unread
         # Surface unread in the list even if the newest row was already opened.
