@@ -37,6 +37,7 @@ from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 from providers import is_video_only, requires_media
+from providers.instagram_publish import clean_collaborators, collaborators_error
 from providers.tiktok import VALID_PRIVACY_LEVELS as TIKTOK_PRIVACY_LEVELS
 
 from .forms import ContentCategoryForm, PostForm
@@ -358,7 +359,103 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                     extra["video_cover_timestamp_ms"] = cover_ms_val
             pp.platform_extra = extra
 
+        elif account.platform in ("instagram", "instagram_login"):
+            _apply_instagram_settings(request, post, pp)
+
         pp.save()
+
+
+def _apply_instagram_settings(request, post, pp):
+    """Copy the composer's Instagram controls for ``pp`` into its platform_extra.
+
+    Shared by the save and the autosave, so an autosave stores exactly what a
+    save would. Leaves saving ``pp`` to the caller.
+
+    Gated on the panel's hidden marker, like Facebook's: only a form that
+    rendered these controls may change what they control, so a non-composer
+    save never wipes the Story choice, the disclosure, the cover or the
+    collaborators.
+    """
+    acc_id = pp.social_account_id
+    if f"instagram_panel_{acc_id}" not in request.POST:
+        return
+    extra = {**(pp.platform_extra or {})}
+    # Meta requires the AI disclosure for realistic AI-made video or
+    # audio. Store it only when on: off is Instagram's default.
+    if request.POST.get(f"instagram_is_ai_generated_{acc_id}") == "true":
+        extra["is_ai_generated"] = True
+    else:
+        extra.pop("is_ai_generated", None)
+    # The cover only means something for a lone video (a Reel). It is
+    # cleared otherwise, so swapping the video can't leave a stale
+    # offset pointing into a different clip. Parsed with int() for the
+    # same reason as TikTok's: isdigit() accepts digits int() rejects.
+    media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
+    # Story: same contract as the Facebook Reel selector. Recorded only
+    # while exactly one image or video is attached; otherwise (feed, or a
+    # stale choice after the media changed) a Story hint is cleared, so
+    # the post resolves from its media as a feed post, Reel or carousel.
+    # The composer only offers Story, so it leaves any other hint (a
+    # "reel" set through the API) alone.
+    instagram_post_type = request.POST.get(f"instagram_post_type_{acc_id}", "").strip()
+    has_exactly_one_visual = len(media_types) == 1 and media_types[0] in ("image", "video")
+    if instagram_post_type == "story" and has_exactly_one_visual:
+        extra["post_type"] = "story"
+    elif extra.get("post_type") == "story":
+        extra.pop("post_type")
+    cover_ms = request.POST.get(f"instagram_video_cover_timestamp_ms_{acc_id}", "").strip()
+    try:
+        cover_ms_val = int(cover_ms) if cover_ms else -1
+    except ValueError:
+        cover_ms_val = -1
+    if media_types == ["video"] and cover_ms_val >= 0:
+        extra["video_cover_timestamp_ms"] = cover_ms_val
+    else:
+        extra.pop("video_cover_timestamp_ms", None)
+    # save_post has already refused a list Instagram would reject (see
+    # _validate_instagram_collaborators); the check here keeps such a list
+    # from ever being stored, which is all the autosave gets.
+    collaborators = clean_collaborators(request.POST.get(f"instagram_collaborators_{acc_id}", ""))
+    if not collaborators:
+        extra.pop("collaborators", None)
+    elif collaborators_error(collaborators) is None:
+        extra["collaborators"] = collaborators
+    pp.platform_extra = extra
+
+
+def _validate_instagram_collaborators(request, workspace):
+    """Refuse collaborators Instagram would reject, before anything is saved.
+
+    Meta fails the whole container for more than three collaborators or a name
+    it cannot use, so letting them through would only move the error to
+    publish time, possibly hours later and unattended.
+
+    ``instagram_collaborators_pending_<id>`` is text the chip field could not
+    turn into a chip (a malformed name, or one over the limit). It is never
+    stored, but a save with it is refused, so the post doesn't go ahead without
+    a collaborator the author typed. Only the full save checks it: the
+    autosave stores the accepted chips and ignores it.
+    """
+    selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
+    if not selected_ids:
+        return None
+    accounts = SocialAccount.objects.filter(
+        id__in=selected_ids, workspace=workspace, platform__in=("instagram", "instagram_login")
+    )
+    for account in accounts:
+        if f"instagram_panel_{account.id}" not in request.POST:
+            continue
+        names = clean_collaborators(request.POST.get(f"instagram_collaborators_{account.id}", ""))
+        pending = request.POST.get(f"instagram_collaborators_pending_{account.id}", "").strip()
+        error = collaborators_error(names + clean_collaborators(pending))
+        if pending and not error:
+            error = f"Add or remove the collaborator still being typed: {pending}."
+        if error:
+            return JsonResponse(
+                {"errors": {"instagram_collaborators": f"{error} ({account.account_name})"}},
+                status=400,
+            )
+    return None
 
 
 def _validate_pinterest_board_selection(request, post, workspace):
@@ -951,9 +1048,40 @@ def _transition_post_children(post, target, *, allow_via_draft=True, only=None):
     return moved, skipped
 
 
+# Instagram settings that change what goes out as much as the caption does: a
+# feed post turned Story, an invited co-author, the AI label, the Reel cover.
+_INSTAGRAM_REVIEWED_SETTINGS = ("post_type", "collaborators", "is_ai_generated", "video_cover_timestamp_ms")
+
+
 def _base_content_snapshot(post):
-    """Reviewable base content used to detect edits to an approved post."""
-    return (post.title, post.caption, post.first_comment, tuple(post.tags or []))
+    """Reviewable content used to detect edits to an approved post.
+
+    The shared text, plus each Instagram row's reviewed settings keyed by row.
+    Compare snapshots with ``_reviewable_content_changed``, not ``!=``.
+    """
+    instagram = {
+        pp_id: tuple((key, (extra or {}).get(key)) for key in _INSTAGRAM_REVIEWED_SETTINGS)
+        for pp_id, extra in post.platform_posts.filter(
+            social_account__platform__in=("instagram", "instagram_login")
+        ).values_list("id", "platform_extra")
+    }
+    return (post.title, post.caption, post.first_comment, tuple(post.tags or [])), instagram
+
+
+def _reviewable_content_changed(post, orig):
+    """Whether ``post`` no longer matches the ``_base_content_snapshot`` ``orig``.
+
+    Instagram settings count only on rows that existed when ``orig`` was taken:
+    adding or removing a channel is not an edit to what was approved, as it
+    isn't for the text either.
+    """
+    if orig is None:
+        return False
+    orig_text, orig_instagram = orig
+    text, instagram = _base_content_snapshot(post)
+    if text != orig_text:
+        return True
+    return any(pp_id in instagram and instagram[pp_id] != settings for pp_id, settings in orig_instagram.items())
 
 
 def _revert_approved_to_review(post):
@@ -1069,6 +1197,10 @@ def save_post(request, workspace_id, post_id=None):
     pinterest_board_error = _validate_pinterest_board_selection(request, post, workspace)
     if pinterest_board_error is not None:
         return pinterest_board_error
+
+    collaborators_error_response = _validate_instagram_collaborators(request, workspace)
+    if collaborators_error_response is not None:
+        return collaborators_error_response
 
     media_error = _validate_required_media(request, post, workspace, action)
     if media_error is not None:
@@ -1306,7 +1438,7 @@ def save_post(request, workspace_id, post_id=None):
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
     # Only ``approved`` children are reverted; anything else is a no-op.
-    content_changed = _orig_content is not None and _base_content_snapshot(post) != _orig_content
+    content_changed = _reviewable_content_changed(post, _orig_content)
     reverted_ids = {str(pp.id) for pp in _revert_approved_to_review(post)} if content_changed else set()
 
     # Move existing children to the requested target state (no-op for save_draft —
@@ -1570,9 +1702,23 @@ def autosave(request, workspace_id, post_id=None):
             social_account_id=acc_id,
         )
 
+    # Instagram's settings go through the save's own rules here too: they decide
+    # whether the post goes out as a Story at all, so an autosave that said
+    # "Saved" while dropping them could publish a different format than shown.
+    # Published or publishing rows are history and stay as they went out.
+    instagram_rows = post.platform_posts.filter(
+        social_account_id__in=selected_ids,
+        social_account__platform__in=("instagram", "instagram_login"),
+    ).exclude(status__in=PlatformPost.PROTECTED_STATUSES)
+    for pp in instagram_rows:
+        before = pp.platform_extra
+        _apply_instagram_settings(request, post, pp)
+        if pp.platform_extra != before:
+            pp.save(update_fields=["platform_extra", "updated_at"])
+
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.
-    if orig_content is not None and _base_content_snapshot(post) != orig_content:
+    if _reviewable_content_changed(post, orig_content):
         _revert_approved_to_review(post)
 
     return HttpResponse(
@@ -1625,6 +1771,8 @@ def preview(request, workspace_id):
                     if len(effective_caption) > char_limit
                     else effective_caption,
                     "needs_title": field_config["needs_title"],
+                    "story_requested": account.platform in ("instagram", "instagram_login")
+                    and request.POST.get(f"instagram_post_type_{account.id}") == "story",
                 }
             )
 
@@ -1643,6 +1791,7 @@ def preview(request, workspace_id):
                     {
                         "url": asset.file.url if asset.file else "",
                         "is_video": asset.is_video,
+                        "media_type": asset.media_type,
                         "filename": asset.filename,
                     }
                 )
@@ -1659,9 +1808,17 @@ def preview(request, workspace_id):
                     {
                         "url": asset.file.url if asset.file else "",
                         "is_video": asset.is_video,
+                        "media_type": asset.media_type,
                         "filename": asset.filename,
                     }
                 )
+
+    # An Instagram Story takes exactly one image or video, as the save enforces;
+    # with anything else the choice is dropped and the post previews as a feed
+    # post or carousel.
+    one_visual = len(media_items) == 1 and media_items[0]["media_type"] in ("image", "video")
+    for p in previews:
+        p["is_story"] = p.pop("story_requested") and one_visual
 
     return render(
         request,

@@ -91,6 +91,22 @@
     .pi-google_business { background: #4285F4; }
     .pi-mastodon   { background: #6364FF; }
 
+    /* Two-way segmented toggle (calendar's List / Calendar look) */
+    .seg-group {
+        display: inline-flex; align-items: center; gap: 2px;
+        padding: 2px; border-radius: 9999px; background: #FAFAF9;
+        border: 1px solid #E7E5E4;
+    }
+    .seg-btn {
+        padding: 5px 14px; border-radius: 9999px;
+        font-size: 12px; font-weight: 600; line-height: 1.25;
+        color: #78716C; border: 1px solid transparent; background: transparent;
+        cursor: pointer; transition: all 150ms ease;
+    }
+    .seg-btn:hover { color: #1C1917; background: #F5F5F4; }
+    .seg-btn.active { color: #C2410C; background: #FFF7ED; border-color: #FDBA74; box-shadow: 0 1px 2px rgba(194, 65, 12, 0.08); }
+    .seg-btn:focus-visible { outline: 2px solid #F97316; outline-offset: 1px; }
+
     /* Character counter bar */
     .char-bar {
         height: 3px; border-radius: 2px;
@@ -561,6 +577,11 @@
                             </span>
                         </div>
                     </div>
+                    <!-- A Story publishes the media alone -->
+                    <p x-show="instagramStoryNote" x-cloak class="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-500">
+                        <svg class="w-3.5 h-3.5 flex-shrink-0 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        <span x-text="instagramStoryNote"></span>
+                    </p>
                 </div>
 
                 <!-- Facebook video destination (regular Page video by default) -->
@@ -591,6 +612,147 @@
                                 <option value="reel">Facebook Reel</option>
                             </select>
                             <p class="text-[11px] text-stone-400 mt-1">Reels use Facebook's dedicated vertical-video flow and must be 3-90 seconds. Regular Page video suits long-form and landscape uploads.</p>
+                        </div>
+                    </div>
+                </template>
+
+                <!-- Instagram settings: Story, collaborators, Reel cover and AI disclosure -->
+                <template x-for="accId in selectedAccounts" :key="'instagram-settings-' + accId">
+                    <div x-show="isInstagramAccount(accId)"
+                         x-data="{ igAiGenerated: !!platformExtras[accId]?.is_ai_generated }"
+                         class="border border-stone-200 rounded-xl bg-white p-4 space-y-3">
+                        {% comment %}
+                        Marks the panel as present in the submit, as Facebook's does, so a
+                        save that never rendered these controls can't wipe the Story choice,
+                        the collaborators, the disclosure or the cover chosen earlier, while
+                        a composer save can clear a stale Story choice.
+                        {% endcomment %}
+                        <input type="hidden" :name="'instagram_panel_' + accId" value="1"
+                               :disabled="!isInstagramAccount(accId)">
+                        <div class="flex items-center gap-2">
+                            <span class="platform-icon pi-instagram w-5 h-5 rounded-[5px] flex items-center justify-center"
+                                  x-html="platformIconSvg('instagram')"></span>
+                            <span class="text-xs font-semibold text-stone-600" x-text="charLimits[accId]?.name + ' - Instagram'"></span>
+                        </div>
+                        <div x-show="hasSingleMediaAttached">
+                            <span class="block text-[11px] font-semibold text-stone-400 uppercase tracking-wider mb-1.5"
+                                  :id="'instagram-post-type-label-' + accId">Publish as</span>
+                            <input type="hidden" :name="'instagram_post_type_' + accId"
+                                   :value="instagramPostTypes[accId] === 'story' ? 'story' : 'feed'"
+                                   :disabled="!isInstagramAccount(accId) || !hasSingleMediaAttached">
+                            <div class="seg-group" role="group" :aria-labelledby="'instagram-post-type-label-' + accId">
+                                <button type="button" class="seg-btn"
+                                        :class="{ active: instagramPostTypes[accId] !== 'story' }"
+                                        :aria-pressed="instagramPostTypes[accId] !== 'story' ? 'true' : 'false'"
+                                        @click="setInstagramPostType(accId, 'feed')">Post / Reel</button>
+                                <button type="button" class="seg-btn"
+                                        :class="{ active: instagramPostTypes[accId] === 'story' }"
+                                        :aria-pressed="instagramPostTypes[accId] === 'story' ? 'true' : 'false'"
+                                        @click="setInstagramPostType(accId, 'story')">Story</button>
+                            </div>
+                            <p x-show="instagramPostTypes[accId] === 'story'"
+                               class="text-[11px] text-stone-400 mt-1.5">A Story shows for 24 hours and takes one image or video (9:16 works best). The caption and first comment are not posted with a Story; stickers, links and music have to be added in the Instagram app.</p>
+                        </div>
+                        <!-- Feed, Reel and carousel only: hidden for a Story, still submitted so switching back keeps them -->
+                        <div x-show="instagramPostTypes[accId] !== 'story' || !hasSingleMediaAttached" class="space-y-3">
+                        <!-- Collaborators: up to 3 usernames invited to co-author the post -->
+                        <div x-data="instagramCollaboratorsField(platformExtras[accId]?.collaborators)">
+                            <div class="flex items-baseline justify-between mb-1.5">
+                                <label class="block text-[11px] font-semibold text-stone-400 uppercase tracking-wider"
+                                       :for="'instagram-collaborators-input-' + accId">Collaborators</label>
+                                <span class="text-[11px] font-medium tabular-nums"
+                                      :class="names.length >= max ? 'text-orange-600' : 'text-stone-400'"
+                                      x-text="names.length + '/' + max"></span>
+                            </div>
+                            {% comment %}
+                            The chips post as one comma-separated field, the shape the text
+                            field had, so the server parses and validates it unchanged. Text
+                            still in the input (a name refused as malformed or over the limit)
+                            posts separately: a save refuses it rather than quietly going ahead
+                            without that collaborator, and the autosave never stores it.
+                            {% endcomment %}
+                            <input type="hidden" x-ref="value" :name="'instagram_collaborators_' + accId"
+                                   :value="names.join(', ')"
+                                   :disabled="!isInstagramAccount(accId)">
+                            <input type="hidden" x-ref="pending" :name="'instagram_collaborators_pending_' + accId"
+                                   :value="draft.trim()"
+                                   :disabled="!isInstagramAccount(accId)">
+                            <div class="flex flex-wrap items-center gap-1.5 w-full min-h-[38px] px-2 py-1.5 rounded-lg border bg-white cursor-text transition-all focus-within:ring-2"
+                                 :class="error ? 'border-red-300 focus-within:border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-orange-500 focus-within:ring-orange-100'"
+                                 @click="$refs.draft.focus()">
+                                <template x-for="name in names" :key="name">
+                                    <span class="inline-flex items-center gap-0.5 pl-2 pr-0.5 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-xs font-medium text-orange-800">
+                                        <span x-text="'@' + name"></span>
+                                        <button type="button" @click.stop="remove(name)"
+                                                :aria-label="'Remove ' + name"
+                                                class="w-4 h-4 rounded-full flex items-center justify-center text-orange-500 hover:bg-orange-200 hover:text-orange-800 transition-colors cursor-pointer">
+                                            <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
+                                        </button>
+                                    </span>
+                                </template>
+                                <input type="text" x-ref="draft" x-model="draft"
+                                       :id="'instagram-collaborators-input-' + accId"
+                                       :aria-invalid="error ? 'true' : 'false'"
+                                       :aria-describedby="'instagram-collaborators-help-' + accId"
+                                       @keydown="onKeydown($event)"
+                                       @input="if (/[\s,]/.test($event.target.value)) commit()"
+                                       @blur="commit()"
+                                       :placeholder="names.length ? '' : 'username'"
+                                       autocomplete="off" autocapitalize="off" spellcheck="false"
+                                       class="flex-1 min-w-[96px] text-sm px-1 py-0.5 bg-transparent outline-none border-0 focus:ring-0">
+                            </div>
+                            <p x-show="error" x-text="error" role="alert" class="text-[11px] font-medium text-red-500 mt-1"></p>
+                            <p class="text-[11px] text-stone-400 mt-1" :id="'instagram-collaborators-help-' + accId">Up to 3 Instagram usernames; press Enter or comma after each. Each gets an invite to appear as a co-author; not used for Stories.</p>
+                        </div>
+                        <!-- Reel cover: like TikTok, Instagram takes a frame offset (thumb_offset) -->
+                        <div x-show="hasSingleVideoAttached" class="border-t border-stone-100 pt-3">
+                            <label class="block text-[11px] font-semibold text-stone-400 uppercase tracking-wider mb-1.5">Reel cover</label>
+                            <input type="hidden"
+                                   :name="'instagram_video_cover_timestamp_ms_' + accId"
+                                   :value="platformExtras[accId]?.video_cover_timestamp_ms ?? ''"
+                                   :disabled="!hasSingleVideoAttached">
+                            <div class="flex items-stretch gap-3">
+                                {% include "composer/partials/choose_from_video_card.html" with mode="timestamp" %}
+                                <template x-if="videoCoverPreview[accId]">
+                                    <div class="relative flex-shrink-0">
+                                        <img :src="videoCoverPreview[accId]"
+                                             class="h-[104px] w-auto max-w-[480px] object-cover rounded-lg border border-stone-200">
+                                        <button type="button" @click="clearVideoCover(accId)"
+                                                title="Reset to default cover"
+                                                class="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer">
+                                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
+                                        </button>
+                                    </div>
+                                </template>
+                                <template x-if="!videoCoverPreview[accId] && (platformExtras[accId]?.video_cover_timestamp_ms ?? null) !== null">
+                                    <div class="relative flex-1 max-w-[480px] rounded-lg border border-stone-200 bg-stone-50 flex items-center justify-center min-h-[104px]">
+                                        <span class="text-xs text-stone-500 font-medium tabular-nums"
+                                              x-text="'Cover at ' + formatTimecode((platformExtras[accId]?.video_cover_timestamp_ms || 0) / 1000)"></span>
+                                        <button type="button" @click="clearVideoCover(accId)"
+                                                title="Reset to default cover"
+                                                class="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer">
+                                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
+                                        </button>
+                                    </div>
+                                </template>
+                            </div>
+                            <p class="text-[11px] text-stone-400 mt-1">Without a choice, Instagram uses the first frame of the video.</p>
+                        </div>
+                        <!-- AI disclosure (is_ai_generated) -->
+                        <div class="border-t border-stone-100 pt-3">
+                            <div class="flex items-start justify-between gap-3">
+                                <span class="text-sm text-stone-700">
+                                    AI-generated content
+                                    <span class="block text-[11px] text-stone-400 font-normal">Adds Instagram's AI label. Meta requires it for realistic video or audio made or changed with AI, such as a Reel narrated by a realistic AI voice.</span>
+                                </span>
+                                <label class="bb-toggle mt-0.5">
+                                    <input type="checkbox" :name="'instagram_is_ai_generated_' + accId" value="true"
+                                           x-model="igAiGenerated"
+                                           :disabled="!['instagram', 'instagram_login'].includes(charLimits[accId]?.platform)">
+                                    <span class="bb-toggle-track"></span>
+                                </label>
+                            </div>
+                        </div>
                         </div>
                     </div>
                 </template>
@@ -1015,22 +1177,22 @@
                                    :value="platformExtras[accId]?.video_cover_timestamp_ms ?? ''">
                             <div class="flex items-stretch gap-3">
                                 {% include "composer/partials/choose_from_video_card.html" with mode="timestamp" %}
-                                <template x-if="tiktokCoverPreview[accId]">
+                                <template x-if="videoCoverPreview[accId]">
                                     <div class="relative flex-shrink-0">
-                                        <img :src="tiktokCoverPreview[accId]"
+                                        <img :src="videoCoverPreview[accId]"
                                              class="h-[104px] w-auto max-w-[480px] object-cover rounded-lg border border-stone-200">
-                                        <button type="button" @click="clearTiktokCover(accId)"
+                                        <button type="button" @click="clearVideoCover(accId)"
                                                 title="Reset to default cover"
                                                 class="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer">
                                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
                                         </button>
                                     </div>
                                 </template>
-                                <template x-if="!tiktokCoverPreview[accId] && (platformExtras[accId]?.video_cover_timestamp_ms ?? null) !== null">
+                                <template x-if="!videoCoverPreview[accId] && (platformExtras[accId]?.video_cover_timestamp_ms ?? null) !== null">
                                     <div class="relative flex-1 max-w-[480px] rounded-lg border border-stone-200 bg-stone-50 flex items-center justify-center min-h-[104px]">
                                         <span class="text-xs text-stone-500 font-medium tabular-nums"
                                               x-text="'Cover at ' + formatTimecode((platformExtras[accId]?.video_cover_timestamp_ms || 0) / 1000)"></span>
-                                        <button type="button" @click="clearTiktokCover(accId)"
+                                        <button type="button" @click="clearVideoCover(accId)"
                                                 title="Reset to default cover"
                                                 class="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 hover:bg-red-500 text-white flex items-center justify-center transition-colors cursor-pointer">
                                             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -1201,6 +1363,10 @@
                               class="comment-editor"
                               placeholder="First comment posted after the main post…"
                               rows="1">{{ form.first_comment.value|default:"" }}</textarea>
+                    <p x-show="instagramStoryNote" x-cloak class="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-500">
+                        <svg class="w-3.5 h-3.5 flex-shrink-0 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        <span x-text="instagramStoryNote"></span>
+                    </p>
                 </div>
                 <!-- Hidden first_comment field for form submission when section is hidden -->
                 <template x-if="!anyPlatformSupportsFirstComment">
@@ -1860,7 +2026,7 @@
     {% endif %}
 
     <!-- ════════════════════════════════════════════════════════════
-         FRAME PICKER MODAL (YouTube thumbnail / TikTok cover)
+         FRAME PICKER MODAL (YouTube thumbnail / TikTok and Instagram cover)
          ════════════════════════════════════════════════════════════ -->
     <div x-show="showFramePicker" x-cloak
          class="fixed inset-0 z-[60] flex items-center justify-center"
@@ -2042,6 +2208,83 @@
 {{ platform_extras|json_script:"composer-platform-extras" }}
 {{ media_items|json_script:"composer-media-items" }}
 <script nonce="{{ request.csp_nonce }}">
+// Instagram collaborators, checked as providers/instagram_publish.py does
+// (clean_collaborators / collaborators_error) so a name Instagram would refuse
+// shows up while typing. The save validates again on the server.
+const IG_MAX_COLLABORATORS = 3;
+const IG_USERNAME_RE = /^(?!\.)(?!.*\.\.)[A-Za-z0-9._]{1,30}(?<!\.)$/;
+
+function cleanInstagramCollaborators(value) {
+    const parts = Array.isArray(value) ? value.map(String) : String(value || '').split(/[\s,]+/);
+    const names = [];
+    for (const part of parts) {
+        // Instagram usernames are case-insensitive and always shown lowercase.
+        const name = part.trim().replace(/^@+/, '').toLowerCase();
+        if (name && !names.includes(name)) names.push(name);
+    }
+    return names;
+}
+
+function instagramCollaboratorsField(initial) {
+    return {
+        names: cleanInstagramCollaborators(initial || []),
+        max: IG_MAX_COLLABORATORS,
+        draft: '',
+        error: '',
+
+        // Turns what was typed into chips. A name that can't be added stays in
+        // the input with the reason under it, so it can be fixed in place.
+        commit() {
+            const rejected = [];
+            let error = '';
+            for (const name of cleanInstagramCollaborators(this.$refs.draft.value)) {
+                if (this.names.includes(name)) continue;
+                if (!IG_USERNAME_RE.test(name)) {
+                    rejected.push(name);
+                    error = error || `Not a valid Instagram username: ${name}.`;
+                } else if (this.names.length >= this.max) {
+                    rejected.push(name);
+                    error = error || `Instagram allows up to ${this.max} collaborators.`;
+                } else {
+                    this.names.push(name);
+                }
+            }
+            this.draft = rejected.join(' ');
+            this.error = error;
+            this.syncValue();
+        },
+        remove(name) {
+            this.names = this.names.filter(n => n !== name);
+            this.error = '';
+            this.syncValue();
+            this.$refs.draft.focus();
+        },
+        onKeydown(event) {
+            if (event.key === 'Enter') {
+                // Enter would otherwise submit the composer form.
+                event.preventDefault();
+                this.commit();
+            } else if (event.key === 'Tab' && this.$refs.draft.value.trim()) {
+                this.commit();
+                if (this.error) event.preventDefault();
+            } else if (event.key === 'Backspace' && !this.$refs.draft.value && this.names.length) {
+                this.names.pop();
+                this.error = '';
+                this.syncValue();
+            } else if ((event.metaKey || event.ctrlKey) && event.key === 's') {
+                // Cmd/Ctrl+S saves straight away: keep what was typed.
+                this.commit();
+            }
+        },
+        // The keyboard save submits before Alpine re-renders the :value
+        // binding, so the hidden field is written directly as well.
+        syncValue() {
+            this.$refs.value.value = this.names.join(', ');
+            this.$refs.pending.value = this.draft.trim();
+        },
+    };
+}
+
 function composerApp() {
     return {
         // State
@@ -2076,14 +2319,21 @@ function composerApp() {
         unsplashImporting: false,
         get unsplashSelectedCount() { return Object.keys(this.unsplashSelected).length; },
 
-        // Frame picker (YouTube thumbnail upload / TikTok cover timestamp)
+        // Frame picker (YouTube thumbnail upload / TikTok and Instagram cover timestamp)
         hasMediaAttached: false,
         hasVideoAttached: false,
         hasSingleVideoAttached: false,
+        hasSingleMediaAttached: false,
         showFramePicker: false,
         framePickerAccId: null,
         framePickerMode: 'upload',
-        tiktokCoverPreview: {},
+        videoCoverPreview: {},
+        // Instagram "Publish as" per account, 'feed' or 'story'. Kept here, not
+        // in the settings card, so the caption and first comment can say they
+        // are left out of a Story.
+        instagramPostTypes: {},
+        // Asset id of the lone video the chosen cover offsets point into.
+        coverVideoAssetId: null,
         frameAssetId: null,
         frameVideoUrl: '',
         frameVideoCors: false,
@@ -2162,6 +2412,29 @@ function composerApp() {
             if (this.anyPlatformNeedsTitle) return 'Caption / Description';
             return 'Caption';
         },
+        isInstagramAccount(accId) {
+            return ['instagram', 'instagram_login'].includes(this.charLimits[accId]?.platform);
+        },
+        // Selected Instagram accounts that will publish a Story. The choice only
+        // applies while exactly one image or video is attached, as on the server.
+        get instagramStoryAccounts() {
+            if (!this.hasSingleMediaAttached) return [];
+            return this.selectedAccounts.filter(id => this.isInstagramAccount(id) && this.instagramPostTypes[id] === 'story');
+        },
+        get instagramStoryNote() {
+            const storyIds = this.instagramStoryAccounts;
+            if (!storyIds.length) return '';
+            const instagramCount = this.selectedAccounts.filter(id => this.isInstagramAccount(id)).length;
+            if (instagramCount < 2) return 'Not posted with the Instagram Story';
+            const names = storyIds.map(id => this.charLimits[id]?.name || 'Instagram').join(', ');
+            return `Not posted with the Instagram Story (${names})`;
+        },
+        setInstagramPostType(accId, type) {
+            if (this.instagramPostTypes[accId] === type) return;
+            this.instagramPostTypes[accId] = type;
+            // The preview posts the form: let the hidden input update first.
+            this.$nextTick(() => this.triggerPreviewUpdate());
+        },
         get anyPlatformSupportsFirstComment() {
             return this.selectedAccounts.some(id => this.charLimits[id]?.supports_first_comment);
         },
@@ -2197,6 +2470,7 @@ function composerApp() {
                 this.overrides[id] = false;
                 this.advancedOpen[id] = false;
                 if (!this.platformExtras[id]) this.platformExtras[id] = {};
+                this.instagramPostTypes[id] = this.platformExtras[id].post_type === 'story' ? 'story' : 'feed';
             });
 
             // Listen for thumbnail selection events dispatched from the picker
@@ -2247,9 +2521,38 @@ function composerApp() {
             const syncVideoAttached = () => {
                 const thumbs = Array.from(document.querySelectorAll('#media-list .media-thumb'));
                 const videoCount = thumbs.filter(thumb => thumb.querySelector('video')).length;
+                const wasSingleMedia = this.hasSingleMediaAttached;
                 this.hasMediaAttached = thumbs.length > 0;
                 this.hasVideoAttached = videoCount > 0;
                 this.hasSingleVideoAttached = thumbs.length === 1 && videoCount === 1;
+                // A Story takes one image or video, as the save and preview
+                // enforce; a lone GIF or document is not offered the choice.
+                // Upload placeholders have no type yet and are given the
+                // benefit of the doubt until the server-rendered thumb lands.
+                const storyType = thumbs.length === 1 ? thumbs[0].dataset.mediaType : undefined;
+                this.hasSingleMediaAttached = thumbs.length === 1 && (!storyType || storyType === 'image' || storyType === 'video');
+                // The Story choice is only submitted while exactly one item is
+                // attached, so a preview drawn before this flipped (the first
+                // one on page load, or one racing an upload) showed the wrong
+                // format. Redraw once the input's disabled state has caught up.
+                if (wasSingleMedia !== this.hasSingleMediaAttached && this.selectedAccounts.some(id => this.instagramPostTypes[id] === 'story')) {
+                    this.$nextTick(() => this.triggerPreviewUpdate());
+                }
+                // A cover is a millisecond offset into one particular video.
+                // Removing the video only disables the cover inputs, and the
+                // offset stays in platformExtras, so a different video attached
+                // next would be published with the old offset (and the old
+                // frame shown as its preview). Forget every cover once the lone
+                // video is a different asset; the same video coming back keeps
+                // it. Upload placeholders carry no asset id and are skipped.
+                const video = this.hasSingleVideoAttached ? thumbs[0].querySelector('video') : null;
+                const assetId = video ? (video.dataset.assetId || null) : null;
+                if (assetId) {
+                    if (this.coverVideoAssetId && this.coverVideoAssetId !== assetId) {
+                        Object.keys(this.platformExtras).forEach((accId) => this.clearVideoCover(accId));
+                    }
+                    this.coverVideoAssetId = assetId;
+                }
             };
             this.$nextTick(syncVideoAttached);
             document.body.addEventListener('previewUpdate', syncVideoAttached);
@@ -2269,6 +2572,9 @@ function composerApp() {
                 this.overrides[id] = false;
                 this.advancedOpen[id] = false;
                 if (!this.platformExtras[id]) this.platformExtras[id] = {};
+                if (!this.instagramPostTypes[id]) {
+                    this.instagramPostTypes[id] = this.platformExtras[id].post_type === 'story' ? 'story' : 'feed';
+                }
             }
             // Wait for Alpine to flush :value bindings before triggering HTMX
             this.$nextTick(() => {
@@ -2650,7 +2956,7 @@ function composerApp() {
             try {
                 canvas.getContext('2d').drawImage(v, 0, 0);
                 if (this.framePickerMode === 'timestamp') {
-                    // TikTok: the API picks the cover by timestamp; the capture
+                    // TikTok and Instagram: the API picks the cover by timestamp; the capture
                     // is only a local preview. Downscale it before storing in
                     // reactive state so a 4K frame isn't held as a multi-MB
                     // data URL for the rest of the session.
@@ -2663,9 +2969,9 @@ function composerApp() {
                         pc.width = pw;
                         pc.height = ph;
                         pc.getContext('2d').drawImage(v, 0, 0, pw, ph);
-                        this.tiktokCoverPreview[accId] = pc.toDataURL('image/jpeg', 0.7);
+                        this.videoCoverPreview[accId] = pc.toDataURL('image/jpeg', 0.7);
                     } catch (e) {
-                        delete this.tiktokCoverPreview[accId];
+                        delete this.videoCoverPreview[accId];
                     }
                     this.frameCapturing = false;
                     this.closeFramePicker();
@@ -2689,8 +2995,8 @@ function composerApp() {
             }
         },
 
-        clearTiktokCover(accId) {
-            delete this.tiktokCoverPreview[accId];
+        clearVideoCover(accId) {
+            delete this.videoCoverPreview[accId];
             if (this.platformExtras[accId]) {
                 delete this.platformExtras[accId].video_cover_timestamp_ms;
             }
