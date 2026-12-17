@@ -151,18 +151,33 @@ def test_old_video_is_verified_independently_of_analytics_cutoff(channel):
     provider.get_post_metrics_batch.assert_called_once_with("fictional-access", ["old-video"])
 
 
-def test_comment_only_video_is_verified_through_its_comments_not_videos_list(channel):
-    """A video known only from a comment rides on the comment's own refresh."""
+def test_a_comment_only_video_is_read_only_when_one_of_its_comments_is_due(channel):
+    """A deleted video's comments go in one ``videos.list``, not a comment-by-comment bisection."""
     now = timezone.now()
     fresh = comment(channel, refreshed=now, identifier="fresh", video_id="external-video")
-    due = comment(channel, refreshed=now - timedelta(days=25), identifier="due", video_id="deleted-video")
+    gone = [
+        comment(channel, refreshed=now - timedelta(days=25), identifier=f"gone-{n}", video_id="deleted-video")
+        for n in range(3)
+    ]
+    kept = comment(channel, refreshed=now - timedelta(days=25), identifier="kept", video_id="live-video")
+    provider = provider_for(channel)
+    provider.get_post_metrics_batch.return_value = {"live-video": PostMetrics()}
+    provider.get_comments_by_id.return_value = {"kept": {"textOriginal": "still here"}}
+    check_connection(channel, provider=provider, now=now)
+    provider.get_post_metrics_batch.assert_called_once_with("fictional-access", ["deleted-video", "live-video"])
+    provider.get_comments_by_id.assert_called_once_with("fictional-access", ["kept"])
+    assert not InboxMessage.objects.filter(pk__in=[m.pk for m in gone]).exists()
+    assert InboxMessage.objects.filter(pk__in=[fresh.pk, kept.pk]).count() == 2
+
+
+def test_a_due_comment_on_a_freshly_confirmed_video_costs_no_video_read(channel):
+    now = timezone.now()
+    confirmed = video(channel)
+    PlatformPost.objects.filter(pk=confirmed.pk).update(youtube_video_checked_at=now - timedelta(days=2))
+    comment(channel, refreshed=now - timedelta(days=25))
     provider = provider_for(channel)
     check_connection(channel, provider=provider, now=now)
     provider.get_post_metrics_batch.assert_not_called()
-    provider.get_comments_by_id.assert_called_once_with("fictional-access", ["due"])
-    # The video is gone, so its comment is no longer returned, and goes.
-    assert not InboxMessage.objects.filter(pk=due.pk).exists()
-    assert InboxMessage.objects.filter(pk=fresh.pk).exists()
 
 
 @pytest.mark.parametrize("checked_days_ago,reread", [(1, False), (19, False), (21, True)])
@@ -195,6 +210,25 @@ def test_due_video_brings_nearly_due_videos_into_the_same_call(channel):
     provider.get_post_metrics_batch.return_value = {key: PostMetrics() for key in ages}
     check_connection(channel, provider=provider, now=now)
     provider.get_post_metrics_batch.assert_called_once_with("fictional-access", ["due", "nearly"])
+
+
+def test_nearly_due_videos_only_fill_the_room_left_in_the_last_call(channel):
+    now = timezone.now()
+    for n in range(51):
+        post = Post.objects.create(workspace=channel.workspace, caption=str(n))
+        PlatformPost.objects.create(
+            post=post,
+            social_account=channel,
+            platform_post_id=f"{'due' if n < 50 else 'nearly'}-{n:02d}",
+            status="published",
+            published_at=now - timedelta(days=400),
+            youtube_video_checked_at=now - timedelta(days=21 if n < 50 else 16),
+        )
+    provider = provider_for(channel)
+    provider.get_post_metrics_batch.side_effect = lambda token, ids: {i: PostMetrics() for i in ids}
+    check_connection(channel, provider=provider, now=now)
+    assert provider.get_post_metrics_batch.call_count == 1
+    assert all(i.startswith("due") for i in provider.get_post_metrics_batch.call_args.args[1])
 
 
 def _verified(channel, *, profile_days_ago):
@@ -269,6 +303,38 @@ def test_six_hourly_round_skips_youtube_channels_verified_today(channel, organiz
     with patch("apps.social_accounts.tasks.check_social_account_health") as queued:
         schedule_all_health_checks.now()
     assert [call.args[0] for call in queued.call_args_list] == [str(other.pk)]
+
+
+def test_a_video_analytics_no_longer_finds_is_checked_by_the_next_compliance_run(channel):
+    from apps.analytics.tasks import _sync_account_posts
+
+    now = timezone.now()
+    gone = video(channel, age=2)
+    PlatformPost.objects.filter(pk=gone.pk).update(youtube_video_checked_at=now - timedelta(hours=1))
+    gone.refresh_from_db()
+    provider = provider_for(channel)
+    with patch("apps.analytics.tasks._post_batch_size", return_value=50):
+        _sync_account_posts(channel, provider, "fictional-access", [gone], now.date())
+    gone.refresh_from_db()
+    assert gone.youtube_video_checked_at is None
+    check_connection(channel, provider=provider_for(channel), now=now)
+    assert not PlatformPost.objects.filter(pk=gone.pk).exists()
+
+
+def test_a_channel_marked_unavailable_is_read_before_it_is_connected_again(channel):
+    from apps.social_accounts.error_messages import CHANNEL_UNAVAILABLE_MESSAGE
+
+    now = _verified(channel, profile_days_ago=1)
+    SocialAccount.objects.filter(pk=channel.pk).update(
+        connection_status=SocialAccount.ConnectionStatus.ERROR, last_error=CHANNEL_UNAVAILABLE_MESSAGE
+    )
+    channel.refresh_from_db()
+    provider = provider_for(channel)
+    provider.get_profile.return_value = AccountProfile(platform_id="", name="Unknown")
+    check_connection(channel, provider=provider, now=now)
+    provider.get_profile.assert_called_once()
+    channel.refresh_from_db()
+    assert channel.connection_status == SocialAccount.ConnectionStatus.ERROR
 
 
 def test_analytics_read_of_a_video_counts_as_its_confirmation(channel):

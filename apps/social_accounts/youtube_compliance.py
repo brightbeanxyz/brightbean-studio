@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from background_task import background
 from django.db import transaction
-from django.db.models import Max, OuterRef, Q, Subquery
+from django.db.models import F, Max, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.common import quota
@@ -176,6 +176,11 @@ class ChannelNotAuthorizedError(APIError):
 
 
 def _profile_due(account, now) -> bool:
+    # A channel not marked connected (say, one whose grant stopped reaching it)
+    # is read before it can be marked connected again: a token refresh proves
+    # the grant, not that the grant still reaches the channel.
+    if account.connection_status != SocialAccount.ConnectionStatus.CONNECTED:
+        return True
     refreshed = account.youtube_profile_refreshed_at
     return refreshed is None or refreshed <= now - timedelta(days=PROFILE_REFRESH_DAYS)
 
@@ -345,21 +350,37 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
         # hourly analytics sync stamps the videos it reads, so a recent video is
         # rarely due here at all.
         #
-        # Videos known only from a comment are not re-read: the video id is part
-        # of the comment copy, and the comment refresh below re-reads each
-        # comment by id within REFRESH_DAYS. A comment on a deleted video is no
-        # longer returned there, and goes.
+        # Videos known only from a comment are read only when one of their
+        # comments is due for its own refresh (below).
         due_before = now - timedelta(days=VIDEO_RECHECK_DAYS)
         early_before = now - timedelta(days=VIDEO_RECHECK_EARLY_DAYS)
-        posts = list(
+        candidates = list(
             PlatformPost.objects.filter(social_account=account)
             .exclude(platform_post_id="")
             .filter(Q(youtube_video_checked_at__isnull=True) | Q(youtube_video_checked_at__lte=early_before))
             .select_related("social_account")
+            .order_by(F("youtube_video_checked_at").asc(nulls_first=True), "pk")
         )
-        if not any(p.youtube_video_checked_at is None or p.youtube_video_checked_at <= due_before for p in posts):
-            posts = []
-        video_ids = sorted({p.platform_post_id for p in posts})
+        due_posts = [
+            p for p in candidates if p.youtube_video_checked_at is None or p.youtube_video_checked_at <= due_before
+        ]
+        # Nearly due videos only fill the room left in the last call the due
+        # ones need: they never buy a call of their own.
+        due_ids = {p.platform_post_id for p in due_posts}
+        spare = -len(due_ids) % 50
+        early_ids = []
+        for post in candidates:
+            if len(early_ids) >= spare:
+                break
+            if post.platform_post_id not in due_ids and post.platform_post_id not in early_ids:
+                early_ids.append(post.platform_post_id)
+        video_ids = sorted(due_ids | set(early_ids))
+        posts = [p for p in candidates if p.platform_post_id in video_ids]
+        confirmed = set(
+            PlatformPost.objects.filter(social_account=account, youtube_video_checked_at__gt=due_before)
+            .exclude(platform_post_id="")
+            .values_list("platform_post_id", flat=True)
+        )
         for offset in range(0, len(video_ids), 50):
             batch_ids = video_ids[offset : offset + 50]
             metrics = provider.get_post_metrics_batch(token, batch_ids)
@@ -381,6 +402,7 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
                             )
                             post.delete()
                     else:
+                        confirmed.add(post.platform_post_id)
                         PlatformPost.objects.filter(pk=post.pk).update(youtube_video_checked_at=now)
                         _write_post_metrics_snapshot(
                             post,
@@ -394,6 +416,27 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
                 Q(api_refreshed_at__lte=now - timedelta(days=REFRESH_DAYS)) | Q(api_refreshed_at__isnull=True)
             )
         )
+        # One ``videos.list`` per 50 videos of the due comments, before reading
+        # those comments one batch at a time: a deleted video's comments then
+        # go in one call, where ``get_comments_by_id`` would bisect each batch
+        # of missing ids into up to 99 calls.
+        unconfirmed = sorted({m.extra.get("video_id") for m in due if m.extra.get("video_id")} - confirmed)
+        gone = set()
+        for offset in range(0, len(unconfirmed), 50):
+            batch_ids = unconfirmed[offset : offset + 50]
+            found = provider.get_post_metrics_batch(token, batch_ids)
+            gone.update(v for v in batch_ids if v not in found)
+        if gone:
+            with transaction.atomic():
+                if (
+                    not SocialAccount.objects.select_for_update()
+                    .filter(pk=account.pk, youtube_data_generation=account.youtube_data_generation)
+                    .exists()
+                ):
+                    return
+                if enforce:
+                    delete_comments(InboxMessage.objects.filter(social_account=account, extra__video_id__in=gone))
+            due = [m for m in due if m.extra.get("video_id") not in gone]
         for offset in range(0, len(due), 50):
             batch = due[offset : offset + 50]
             refreshed = provider.get_comments_by_id(token, [m.platform_message_id for m in batch])
