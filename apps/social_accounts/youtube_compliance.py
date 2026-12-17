@@ -18,6 +18,23 @@ logger = logging.getLogger(__name__)
 REFRESH_DAYS = 25
 DELETE_DAYS = 29
 HISTORY_DAYS = 180
+# A stored video copy is re-read once its last confirmation is this old: well
+# inside DELETE_DAYS, so one missed day (a spent quota, an outage) never costs
+# the copy. Each re-read is a ``videos.list`` unit per 50 ids, from the Data API
+# budget every channel of the deployment shares, so re-reading every video on
+# every check spent thousands of units a day on copies confirmed hours before.
+VIDEO_RECHECK_DAYS = 20
+# Once any of a channel's videos is due, those confirmed at least this long ago
+# ride in the same 50-id calls, so a channel's re-reads bunch into one day
+# instead of trickling out one half-empty call per day.
+VIDEO_RECHECK_EARLY_DAYS = 15
+# How often the channel itself is read (``channels.list``: name, avatar,
+# subscriber count, and that the grant still reaches this channel). Between
+# reads a token refresh proves the grant, which costs no Data API quota.
+PROFILE_REFRESH_DAYS = 7
+# The six-hourly health check skips a channel verified this recently: the daily
+# compliance check already covers it.
+HEALTH_CHECK_SKIP_HOURS = 24
 VIDEO_RESPONSE_KEYS = ("kind", "etag", "id", "snippet", "status", "contentDetails", "statistics")
 
 
@@ -158,8 +175,24 @@ class ChannelNotAuthorizedError(APIError):
     """
 
 
-def _grant_and_profile(account, provider):
-    """Verify the stored grant; never require a migration-related reconnect."""
+def _profile_due(account, now) -> bool:
+    refreshed = account.youtube_profile_refreshed_at
+    return refreshed is None or refreshed <= now - timedelta(days=PROFILE_REFRESH_DAYS)
+
+
+def _grant_and_profile(account, provider, now=None):
+    """Verify the stored grant; never require a migration-related reconnect.
+
+    Returns ``(token, profile)``. ``profile`` is ``None`` when the channel was
+    read within ``PROFILE_REFRESH_DAYS``: then a forced token refresh is the
+    proof. Google's token endpoint answers a revoked grant with
+    ``invalid_grant``, which ``refresh_oauth_token`` purges on, and it is not
+    metered against the Data API. What a refresh cannot see — a grant that no
+    longer reaches this channel — waits for the weekly ``channels.list``.
+    """
+    now = now or timezone.now()
+    if account.oauth_refresh_token and not _profile_due(account, now):
+        return account.refresh_oauth_token(provider, enqueue_backfill=False), None
     token = account.oauth_access_token
     if account.oauth_refresh_token and account.token_expires_within(timedelta(minutes=5)):
         token = account.refresh_oauth_token(provider, enqueue_backfill=False)
@@ -273,7 +306,7 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
         key = quota.credential_key(provider.credentials)
         if quota.quota_blocked_until("youtube", key, quota.read_scope("youtube")):
             raise QuotaExceededError("YouTube verification deferred until quota resets", platform="youtube")
-        token, profile = _grant_and_profile(account, provider)
+        token, profile = _grant_and_profile(account, provider, now)
         with transaction.atomic():
             current = (
                 SocialAccount.objects.select_for_update()
@@ -284,39 +317,49 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
                 return
             # The refresh helper already saved credentials under its row lock;
             # a publisher may have rotated them again during the profile call.
-            current.account_name, current.account_handle = profile.name, profile.handle or ""
-            current.avatar_url, current.follower_count = profile.avatar_url or "", profile.follower_count or 0
-            current.youtube_authorization_checked_at = current.youtube_profile_refreshed_at = now
-            current.last_health_check_at = now
-            if current.connection_status != SocialAccount.ConnectionStatus.DISCONNECTED:
-                current.connection_status = SocialAccount.ConnectionStatus.CONNECTED
-            current.last_error = ""
-            current.save(
-                update_fields=[
+            update_fields = [
+                "youtube_authorization_checked_at",
+                "last_health_check_at",
+                "connection_status",
+                "last_error",
+            ]
+            if profile is not None:
+                current.account_name, current.account_handle = profile.name, profile.handle or ""
+                current.avatar_url, current.follower_count = profile.avatar_url or "", profile.follower_count or 0
+                current.youtube_profile_refreshed_at = now
+                update_fields += [
                     "account_name",
                     "account_handle",
                     "avatar_url",
                     "follower_count",
-                    "youtube_authorization_checked_at",
                     "youtube_profile_refreshed_at",
-                    "last_health_check_at",
-                    "connection_status",
-                    "last_error",
                 ]
-            )
-        # No publication-date cutoff: lifetime copies for old videos must be verified.
+            current.youtube_authorization_checked_at = now
+            current.last_health_check_at = now
+            if current.connection_status != SocialAccount.ConnectionStatus.DISCONNECTED:
+                current.connection_status = SocialAccount.ConnectionStatus.CONNECTED
+            current.last_error = ""
+            current.save(update_fields=update_fields)
+        # No publication-date cutoff: lifetime copies for old videos must be
+        # verified. But only once they are due — see VIDEO_RECHECK_DAYS. The
+        # hourly analytics sync stamps the videos it reads, so a recent video is
+        # rarely due here at all.
+        #
+        # Videos known only from a comment are not re-read: the video id is part
+        # of the comment copy, and the comment refresh below re-reads each
+        # comment by id within REFRESH_DAYS. A comment on a deleted video is no
+        # longer returned there, and goes.
+        due_before = now - timedelta(days=VIDEO_RECHECK_DAYS)
+        early_before = now - timedelta(days=VIDEO_RECHECK_EARLY_DAYS)
         posts = list(
             PlatformPost.objects.filter(social_account=account)
             .exclude(platform_post_id="")
+            .filter(Q(youtube_video_checked_at__isnull=True) | Q(youtube_video_checked_at__lte=early_before))
             .select_related("social_account")
         )
-        video_ids = {p.platform_post_id for p in posts}
-        video_ids.update(
-            v
-            for v in InboxMessage.objects.filter(social_account=account).values_list("extra__video_id", flat=True)
-            if v
-        )
-        video_ids = sorted(video_ids)
+        if not any(p.youtube_video_checked_at is None or p.youtube_video_checked_at <= due_before for p in posts):
+            posts = []
+        video_ids = sorted({p.platform_post_id for p in posts})
         for offset in range(0, len(video_ids), 50):
             batch_ids = video_ids[offset : offset + 50]
             metrics = provider.get_post_metrics_batch(token, batch_ids)
@@ -328,12 +371,6 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
                     .exists()
                 ):
                     return
-                if enforce:
-                    delete_comments(
-                        InboxMessage.objects.filter(
-                            social_account=account, extra__video_id__in=[v for v in batch_ids if v not in metrics]
-                        )
-                    )
                 for post in batch:
                     if post.platform_post_id not in metrics:
                         if enforce:

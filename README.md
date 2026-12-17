@@ -669,10 +669,11 @@ including comment and publish-error notification copies. Original authored posts
 and uploaded media remain; other organization data keeps its 14-day deletion grace
 period. Cancelling organization deletion requires reconnecting YouTube.
 
-The daily YouTube compliance worker checks authorization and retained video
-existence in every connection status, including videos older than 90 days. Copied
-profiles/comments are refreshed by day 25 and removed by day 29 if retrieval still
-fails. Authorized statistical history is retained for 180 days; current lifetime
+The daily YouTube compliance worker checks authorization in every connection
+status, and re-verifies each retained video once its last confirmation is 20 days
+old, including videos older than 90 days. Copied comments are refreshed by day 25,
+the copied channel profile every 7 days, and copies are removed by day 29 if
+retrieval still fails. Authorized statistical history is retained for 180 days; current lifetime
 statistics also require verified authorization and video existence. Revocation is
 attempted after local cleanup commits; transient failures use an encrypted outbox
 that expires after seven days.

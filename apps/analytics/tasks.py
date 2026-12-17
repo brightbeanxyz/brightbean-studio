@@ -1060,6 +1060,15 @@ def _sync_account_posts(
 
             _record_post_sync_success(hit_ids, attempted_at)
             _record_post_sync_failure(miss_ids, attempted_at)
+            if youtube_generation is not None and hit_ids:
+                # This read confirmed the videos still exist, which is all the
+                # compliance check's re-read would learn: stamp them so that
+                # check does not spend a second unit on them (VIDEO_RECHECK_DAYS).
+                from apps.composer.models import PlatformPost
+
+                PlatformPost.objects.filter(
+                    pk__in=hit_ids, social_account__youtube_data_generation=youtube_generation
+                ).update(youtube_video_checked_at=attempted_at)
         synced += len(hit_ids)
         failed += len(miss_ids)
 
