@@ -93,13 +93,16 @@ class YouTubeCadence:
     def interval_seconds(self, account) -> int:
         """How long this channel waits between routine polls.
 
-        A used workspace's channel partway through its first history import or
-        a deep sweep keeps the floor until the walk ends: each poll advances it
-        by a capped number of pages, and a tier of hours would stretch a first
-        import over days.
+        A used workspace's channel partway through its first history import, a
+        deep sweep or a capped routine poll keeps the floor until the walk ends:
+        each poll advances it by a capped number of pages, and a tier of hours
+        would stretch a first import over days.
         """
         floor = settings.INBOX_PLATFORM_MIN_POLL_SECONDS.get("youtube") or 0
-        if self.workspace_used(account) and (account.inbox_initial_backfill_cursor or account.inbox_deep_sweep_cursor):
+        walking = (
+            account.inbox_initial_backfill_cursor or account.inbox_deep_sweep_cursor or account.inbox_routine_cursor
+        )
+        if self.workspace_used(account) and walking:
             return floor
         if self.workspace_used(account):
             count = self.comment_counts.get(account.id, 0)

@@ -160,6 +160,11 @@ class SocialAccount(models.Model):
     inbox_initial_backfill_started_at = models.DateTimeField(blank=True, null=True)
     inbox_deep_sweep_cursor = models.TextField(blank=True, default="")
     inbox_deep_sweep_started_at = models.DateTimeField(blank=True, null=True)
+    # A routine YouTube poll that hit its page cap: the page it stopped on, the
+    # "since" it read from (held until a poll reaches it), and the polls taken.
+    inbox_routine_cursor = models.TextField(blank=True, default="")
+    inbox_routine_since = models.DateTimeField(blank=True, null=True)
+    inbox_routine_polls = models.PositiveSmallIntegerField(default=0)
     # Resume bounded Facebook Login Instagram DM walks across worker restarts.
     # Contains only object IDs/cursors, never OAuth tokens or message bodies.
     instagram_dm_poll_state = models.JSONField(default=dict, blank=True)

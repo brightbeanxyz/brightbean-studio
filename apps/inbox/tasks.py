@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 # account's genuinely-new first message still alerts instead of being swallowed.
 INBOX_BACKLOG_NOTIFY_WINDOW = timedelta(hours=1)
 _YOUTUBE_INBOX_REFRESH_WINDOW = timedelta(minutes=10)
+# Polls a capped routine YouTube read may take in all, the first included,
+# before the rest is left to the weekly deep sweep: 2,000 comment threads past
+# the first poll's 500, at the 30-minute floor.
+_YOUTUBE_ROUTINE_POLLS = 5
 
 # Platforms whose provider implements the ``deep`` walk. Only YouTube needs it:
 # it is the only one whose routine poll stops early to protect a shared budget,
@@ -322,6 +326,7 @@ class InboxSyncEngine:
         started_at=None,
         next_page_token: str | None = None,
         instagram_dm_poll_state: dict | None = None,
+        routine_state: tuple[str, object, int] | None = None,
     ) -> None:
         """Record that this account has been polled, so the floor can hold it off.
 
@@ -333,6 +338,7 @@ class InboxSyncEngine:
 
         ``imported`` gates the sweep baseline. A capped walk stores its cursor
         instead of claiming completion; a failure cannot advance either.
+        ``routine_state`` is a routine YouTube poll's ``(cursor, since, polls)``.
         """
         now = timezone.now()
         fields = ["inbox_last_polled_at"]
@@ -340,6 +346,9 @@ class InboxSyncEngine:
         if imported and account.platform == "instagram" and instagram_dm_poll_state is not None:
             account.instagram_dm_poll_state = instagram_dm_poll_state
             fields.append("instagram_dm_poll_state")
+        if routine_state is not None:
+            account.inbox_routine_cursor, account.inbox_routine_since, account.inbox_routine_polls = routine_state
+            fields.extend(["inbox_routine_cursor", "inbox_routine_since", "inbox_routine_polls"])
         if imported and account.platform == "youtube":
             if deep:
                 sweep_start = account.inbox_deep_sweep_started_at or started_at
@@ -433,9 +442,23 @@ class InboxSyncEngine:
         # messages out again after paying for the whole walk, leaving a sweep
         # that costs everything and recovers nothing. The window that matters is
         # "since we last walked the history", so use that.
-        since = account.inbox_last_deep_sweep_at if deep else last_msg
-        page_token = (account.inbox_deep_sweep_cursor or None) if deep else None
+        # A routine poll reads down to the newest stored message (less the
+        # provider's lookback) and stops at its page cap. One that stops there
+        # resumes from that page on the next poll, from the same "since": read
+        # from the newest message instead, which the capped poll just stored,
+        # it would skip what lies between, and those comments would wait for
+        # the weekly deep sweep. A held "since" with no cursor is a resumed
+        # poll that failed: it starts again from the top.
+        routine = account.platform == "youtube" and not deep and account.inbox_last_deep_sweep_at is not None
+        resumed = routine and bool(account.inbox_routine_cursor)
+        if deep:
+            since = account.inbox_last_deep_sweep_at
+            page_token = account.inbox_deep_sweep_cursor or None
+        else:
+            since = (account.inbox_routine_since if routine else None) or last_msg
+            page_token = account.inbox_routine_cursor if resumed else None
         next_page_token = None
+        routine_page_token = None
         history_message_ids: set[int] = set()
 
         try:
@@ -443,6 +466,7 @@ class InboxSyncEngine:
                 messages = self._get_youtube_messages(account, provider, since, deep=deep, page_token=page_token)
                 if messages is not None:
                     next_page_token = getattr(messages, "next_page_token", None)
+                    routine_page_token = next_page_token if routine else None
                     if account.inbox_initial_backfill_cursor and self._claim_deep_sweep(budget):
                         history = self._get_youtube_messages(
                             account, provider, None, page_token=account.inbox_initial_backfill_cursor
@@ -475,7 +499,7 @@ class InboxSyncEngine:
                 status,
                 reason,
             )
-            self._mark_polled(account)
+            self._mark_polled(account, routine_state=self._restart_routine(account, resumed))
             return
         except Exception:
             logger.exception(
@@ -483,7 +507,7 @@ class InboxSyncEngine:
                 account.id,
                 account.platform,
             )
-            self._mark_polled(account)
+            self._mark_polled(account, routine_state=self._restart_routine(account, resumed))
             return
         finally:
             # In a finally because a call that failed partway still bought the
@@ -515,6 +539,15 @@ class InboxSyncEngine:
                 related_post_id=related_posts.get(_related_post_key(msg.extra)),
             )
 
+        routine_state = None
+        if routine:
+            polls = (account.inbox_routine_polls if resumed else 0) + 1
+            if routine_page_token and since is not None and polls < _YOUTUBE_ROUTINE_POLLS:
+                routine_state = (routine_page_token, since, polls)
+            else:
+                # Caught up, or given up after the last poll it may take.
+                routine_state = ("", None, 0)
+
         self._mark_polled(
             account,
             deep=deep,
@@ -522,7 +555,18 @@ class InboxSyncEngine:
             started_at=poll_started_at,
             next_page_token=next_page_token,
             instagram_dm_poll_state=getattr(messages, "poll_state", None),
+            routine_state=routine_state,
         )
+
+    @staticmethod
+    def _restart_routine(account, resumed: bool) -> tuple[str, object, int] | None:
+        """After a resumed routine poll fails: drop the page, keep the held "since".
+
+        A page token YouTube no longer takes would otherwise fail every poll.
+        """
+        if not resumed:
+            return None
+        return ("", account.inbox_routine_since, account.inbox_routine_polls)
 
     def _record_spend(self, provider, account, spend, *, credential=None) -> None:
         """Add what this account's poll cost to the cycle's running total.
