@@ -184,7 +184,12 @@ class TestInboxReadTools:
     def test_list_inbox_messages_asks_for_a_sync(self, full_client, message):
         with patch("apps.inbox.tasks.request_inbox_sync") as sync:
             _call(full_client, "list_inbox_messages", {})
-        sync.assert_called_once_with(message.workspace_id)
+        sync.assert_called_once_with(message.workspace_id, account_ids=[message.social_account_id], respect_cap=True)
+
+    def test_a_refused_account_filter_asks_for_no_sync(self, full_client, message, other_account):
+        with patch("apps.inbox.tasks.request_inbox_sync") as sync:
+            _call(full_client, "list_inbox_messages", {"social_account_id": str(other_account.id)})
+        sync.assert_not_called()
 
     def test_list_excludes_non_allowlisted_account(self, full_client, message, other_account):
         InboxMessage.objects.create(

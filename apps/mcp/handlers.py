@@ -1329,24 +1329,28 @@ def _list_inbox_messages(args: dict, context: dict[str, Any]) -> dict:
     except ValueError as exc:
         raise JsonRpcError(INVALID_PARAMS, "cursor is not a valid pagination cursor") from exc
 
-    if offset == 0:
-        # An agent reading the inbox from the top is someone waiting on it;
-        # catch up channels whose routine poll may be hours away.
-        from apps.inbox.tasks import request_inbox_sync
-
-        request_inbox_sync(api_key.workspace_id)
-
     qs = _visible_inbox_qs(api_key).prefetch_related("replies__author")
     if status:
         qs = qs.filter(status=status)
     if message_type:
         qs = qs.filter(message_type=message_type)
     sa_id = args.get("social_account_id")
+    allowed = _inbox_allowed_account_ids(api_key)
+    sa_uuid = None
     if sa_id is not None:
         sa_uuid = _parse_uuid(sa_id, "social_account_id")
-        if sa_uuid not in set(_inbox_allowed_account_ids(api_key)):
+        if sa_uuid not in set(allowed):
             raise JsonRpcError(INVALID_PARAMS, "social_account_id is not in this API key's allowlist")
         qs = qs.filter(social_account_id=sa_uuid)
+    if offset == 0 and allowed:
+        # An agent reading the inbox from the top may be someone waiting on it:
+        # catch up the channels it reads, whose routine poll may be hours away,
+        # within the daily inbox share (an agent may repeat this read).
+        from apps.inbox.tasks import request_inbox_sync
+
+        request_inbox_sync(
+            api_key.workspace_id, account_ids=[sa_uuid] if sa_uuid is not None else allowed, respect_cap=True
+        )
     qs = qs.order_by("-received_at", "id")
 
     rows = list(qs[offset : offset + limit + 1])

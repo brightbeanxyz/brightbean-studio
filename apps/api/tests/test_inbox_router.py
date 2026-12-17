@@ -200,10 +200,24 @@ class TestListAndRead:
 
         with patch("apps.inbox.tasks.request_inbox_sync") as sync:
             api.get("/api/v1/inbox/")
-            sync.assert_called_once_with(message.workspace_id)
+            # Only the key's channels, and within the daily inbox share.
+            sync.assert_called_once_with(
+                message.workspace_id, account_ids={message.social_account_id}, respect_cap=True
+            )
             sync.reset_mock()
             api.get(f"/api/v1/inbox/?cursor={encode_offset_cursor(50)}")
             sync.assert_not_called()
+
+    def test_a_refused_account_filter_asks_for_no_sync(self, api, message, other_account):
+        with patch("apps.inbox.tasks.request_inbox_sync") as sync:
+            r = api.get(f"/api/v1/inbox/?social_account_id={other_account.id}")
+        assert r.status_code == 403
+        sync.assert_not_called()
+
+    def test_an_account_filter_syncs_only_that_account(self, api, message):
+        with patch("apps.inbox.tasks.request_inbox_sync") as sync:
+            api.get(f"/api/v1/inbox/?social_account_id={message.social_account_id}")
+        sync.assert_called_once_with(message.workspace_id, account_ids=[message.social_account_id], respect_cap=True)
 
     def test_list_status_filter_validates(self, api, message):
         r = api.get("/api/v1/inbox/?status=bogus")

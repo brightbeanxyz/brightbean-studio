@@ -9,6 +9,7 @@ app_name = "inbox"
 urlpatterns = [
     # Main inbox feed
     path("", views.inbox_feed, name="feed"),
+    path("sync-status/", views.inbox_sync_status, name="sync_status"),
     # Message detail + thread
     path("<uuid:message_id>/", views.message_detail, name="message_detail"),
     # Reply to message

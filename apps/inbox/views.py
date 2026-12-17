@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
@@ -171,12 +172,15 @@ def _date_filter_value(request, name):
 def inbox_feed(request, workspace_id):
     """Main inbox feed with filtering, pagination, and split-panel layout."""
     workspace = _get_workspace(request, workspace_id)
+    sync_queued = False
     if not request.htmx:
         # Opening the inbox, not a filter or page change inside it: catch up
         # channels whose routine poll may be hours away (``youtube_cadence``).
+        # The page then asks ``inbox_sync_status`` until that sync is done,
+        # and reloads its list.
         from .tasks import request_inbox_sync
 
-        request_inbox_sync(workspace.id)
+        sync_queued = request_inbox_sync(workspace.id)
 
     qs = InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to")
 
@@ -249,6 +253,7 @@ def inbox_feed(request, workspace_id):
         "team_members": team_members,
         "social_accounts": social_accounts,
         "current_view": view,
+        "inbox_sync_queued_at": int(timezone.now().timestamp()) if sync_queued else None,
         "active_filters": {
             "platform": platforms,
             # Strings, as the request carried them, so templates compare them
@@ -267,6 +272,37 @@ def inbox_feed(request, workspace_id):
     if request.htmx:
         return render(request, "inbox/partials/_message_list.html", context)
     return render(request, "inbox/feed.html", context)
+
+
+# How long an open inbox waits on the sync its opening queued.
+_OPEN_SYNC_WATCH_SECONDS = 120
+
+
+@login_required
+@require_permission("use_inbox")
+def inbox_sync_status(request, workspace_id):
+    """Whether the sync queued on opening the inbox is done (polled by HTMX).
+
+    204 while it is queued or running. Then 286, which stops HTMX polling, with
+    an ``inboxSynced`` event that reloads the open list; the reload is an HTMX
+    request, so it queues no other poll. Two minutes on, 286 with no event.
+    """
+    from background_task.models import Task
+
+    workspace = _get_workspace(request, workspace_id)
+    try:
+        queued_at = float(request.GET.get("since", ""))
+    except ValueError:
+        queued_at = 0.0
+    if timezone.now().timestamp() - queued_at > _OPEN_SYNC_WATCH_SECONDS:
+        return HttpResponse(status=286)
+    if Task.objects.filter(
+        task_name="apps.inbox.tasks.sync_workspace_inbox_now", task_params__contains=str(workspace.id)
+    ).exists():
+        return HttpResponse(status=204)
+    response = HttpResponse(status=286)
+    response["HX-Trigger"] = "inboxSynced"
+    return response
 
 
 # --- Message Detail ---

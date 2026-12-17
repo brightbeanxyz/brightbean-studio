@@ -100,7 +100,7 @@ class YouTubeCadence:
         """
         floor = settings.INBOX_PLATFORM_MIN_POLL_SECONDS.get("youtube") or 0
         walking = (
-            account.inbox_initial_backfill_cursor or account.inbox_deep_sweep_cursor or account.inbox_routine_cursor
+            account.inbox_initial_backfill_cursor or account.inbox_deep_sweep_cursor or account.inbox_routine_polls
         )
         if self.workspace_used(account) and walking:
             return floor
