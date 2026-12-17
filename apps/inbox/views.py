@@ -274,8 +274,10 @@ def inbox_feed(request, workspace_id):
     return render(request, "inbox/feed.html", context)
 
 
-# How long an open inbox waits on the sync its opening queued.
-_OPEN_SYNC_WATCH_SECONDS = 120
+# How long an open inbox waits on the sync its opening queued. The task runs on
+# the one general worker slot, which may first finish a routine inbox cycle or
+# another long task, so minutes rather than seconds.
+_OPEN_SYNC_WATCH_SECONDS = 10 * 60
 
 
 @login_required
@@ -285,7 +287,7 @@ def inbox_sync_status(request, workspace_id):
 
     204 while it is queued or running. Then 286, which stops HTMX polling, with
     an ``inboxSynced`` event that reloads the open list; the reload is an HTMX
-    request, so it queues no other poll. Two minutes on, 286 with no event.
+    request, so it queues no other poll. Ten minutes on, 286 with no event.
     """
     from background_task.models import Task
 

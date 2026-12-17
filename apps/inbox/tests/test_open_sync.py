@@ -74,7 +74,7 @@ def test_the_sync_status_says_when_to_reload_the_list(logged_in, inbox_workspace
     assert done.status_code == 286
     assert done["HX-Trigger"] == "inboxSynced"
 
-    stale = f"?since={int(timezone.now().timestamp()) - 600}"
+    stale = f"?since={int(timezone.now().timestamp()) - 700}"
     gave_up = logged_in.get(url + stale, HTTP_HX_REQUEST="true")
     assert gave_up.status_code == 286
     assert "HX-Trigger" not in gave_up

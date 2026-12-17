@@ -485,8 +485,10 @@ class InboxSyncEngine:
             since = (account.inbox_routine_newest if routine else None) or last_msg
             page_token = None
         # Read before the poll: a channel whose history is imported has no
-        # backlog left, so its first comment is news, however long ago it came.
-        imported_before = account.platform == "youtube" and account.inbox_last_deep_sweep_at is not None
+        # backlog left, so a routine poll's first comment is news, however long
+        # ago it came. Not a deep sweep's: it finds late, old replies, which
+        # notify only when recent, as before.
+        imported_before = account.platform == "youtube" and account.inbox_last_deep_sweep_at is not None and not deep
         next_page_token = None
         routine_page_token = None
         history_message_ids: set[int] = set()
@@ -529,7 +531,9 @@ class InboxSyncEngine:
                 status,
                 reason,
             )
-            self._mark_polled(account, routine_state=self._restart_routine(account, walking))
+            # A 400 on a resumed poll is YouTube refusing its page token: the
+            # poll's other parameters are the ones a poll from the top sends.
+            self._mark_polled(account, routine_state=self._restart_routine(account, walking, drop_page=status == 400))
             return
         except Exception:
             logger.exception(
@@ -537,7 +541,7 @@ class InboxSyncEngine:
                 account.id,
                 account.platform,
             )
-            self._mark_polled(account, routine_state=self._restart_routine(account, walking))
+            self._mark_polled(account, routine_state=self._restart_routine(account, walking, drop_page=False))
             return
         finally:
             # In a finally because a call that failed partway still bought the
@@ -596,18 +600,22 @@ class InboxSyncEngine:
         )
 
     @staticmethod
-    def _restart_routine(account, walking: bool) -> tuple[str, object, int, object] | None:
-        """After a poll of a walk fails: drop the page, keep the walk, count the poll.
+    def _restart_routine(account, walking: bool, *, drop_page: bool) -> tuple[str, object, int, object] | None:
+        """After a poll of a walk fails: keep the walk and count the poll.
 
-        A page token YouTube no longer takes would otherwise fail every poll;
-        counted, a walk whose polls keep failing still ends.
+        Counted, a walk whose polls keep failing still ends. Only a page token
+        YouTube refused (``drop_page``) is dropped, so the next poll starts from
+        the top under the same since: any other failure (a network error, an
+        outage) resumes from the same page instead of buying again the pages
+        already read.
         """
         if not walking:
             return None
         polls = account.inbox_routine_polls + 1
         if polls >= _YOUTUBE_ROUTINE_POLLS:
             return ("", None, 0, account.inbox_routine_newest)
-        return ("", account.inbox_routine_since, polls, account.inbox_routine_newest)
+        cursor = "" if drop_page else account.inbox_routine_cursor
+        return (cursor, account.inbox_routine_since, polls, account.inbox_routine_newest)
 
     def _record_spend(self, provider, account, spend, *, credential=None) -> None:
         """Add what this account's poll cost to the cycle's running total.
@@ -860,6 +868,8 @@ class InboxSyncEngine:
 # schedule by apps.inbox.apps.InboxConfig. Polling is the always-on baseline
 # documented in architecture.md (webhooks, where configured, supplement it).
 INBOX_SYNC_INTERVAL_SECONDS = 5 * 60  # every 5 minutes
+# Queue priority of a sync someone opening the inbox waits on (default tasks: 0).
+_OPEN_SYNC_PRIORITY = 10
 
 
 def _open_sync_accounts(workspace_id, account_ids=None):
@@ -920,7 +930,11 @@ def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = Fa
         )
         if not due.exists():
             return False
-        sync_workspace_inbox_now(str(workspace_id), ids, respect_cap, remove_existing_tasks=True)
+        # Ahead of queued routine work on the one general worker slot: someone
+        # may be waiting on it (the web page reloads its list once it is done).
+        sync_workspace_inbox_now(
+            str(workspace_id), ids, respect_cap, priority=_OPEN_SYNC_PRIORITY, remove_existing_tasks=True
+        )
         return True
     except Exception:
         logger.exception("Could not queue an inbox sync for workspace %s", workspace_id)

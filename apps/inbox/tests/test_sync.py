@@ -823,6 +823,21 @@ def test_a_resumed_poll_that_fails_starts_again_from_the_top_with_the_same_since
 
 
 @pytest.mark.django_db
+def test_a_resumed_poll_that_fails_for_another_reason_resumes_from_the_same_page(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        APIError("backend error", status_code=503),
+        YouTubeMessageBatch([]),
+    )
+    for _ in range(3):
+        _poll_due(account, provider)
+
+    assert _calls(provider) == [(held, None), (held, "page-5"), (held, "page-5")]
+    assert _walk(account)[:3] == ("", None, 0)
+
+
+@pytest.mark.django_db
 def test_failed_polls_count_against_the_walk(workspace):
     account, held = _caught_up_channel(workspace)
     provider = _youtube_provider(
@@ -854,6 +869,20 @@ def test_the_first_comment_on_an_imported_channel_is_news_however_old(workspace)
     with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
         _poll_due(account, provider)
     notify_new.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_deep_sweeps_old_find_on_an_imported_channel_does_not_notify(workspace):
+    workspace.last_used_at = timezone.now()
+    workspace.save(update_fields=["last_used_at"])
+    account = _youtube_account(workspace)
+    account.inbox_last_deep_sweep_at = timezone.now() - timedelta(days=8)
+    account.save(update_fields=["inbox_last_deep_sweep_at"])
+    provider = _youtube_provider(YouTubeMessageBatch([_comment("late-reply", minutes_ago=3 * 24 * 60)]))
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
+        _poll_due(account, provider)
+    assert provider.get_messages.call_args.kwargs.get("deep") is True
+    notify_new.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -923,7 +952,7 @@ def test_opening_the_inbox_queues_one_sync_for_a_due_channel(workspace):
     _youtube_account(workspace)
     with patch("apps.inbox.tasks.sync_workspace_inbox_now") as queued:
         request_inbox_sync(workspace.pk)
-    queued.assert_called_once_with(str(workspace.pk), None, False, remove_existing_tasks=True)
+    queued.assert_called_once_with(str(workspace.pk), None, False, priority=10, remove_existing_tasks=True)
 
 
 @pytest.mark.django_db
@@ -941,7 +970,7 @@ def test_an_api_read_syncs_only_the_channels_it_names(workspace):
     )
     with patch("apps.inbox.tasks.sync_workspace_inbox_now") as queued:
         request_inbox_sync(workspace.pk, account_ids=[named.pk], respect_cap=True)
-    queued.assert_called_once_with(str(workspace.pk), [str(named.pk)], True, remove_existing_tasks=True)
+    queued.assert_called_once_with(str(workspace.pk), [str(named.pk)], True, priority=10, remove_existing_tasks=True)
 
     provider = MagicMock()
     provider.credentials = {}

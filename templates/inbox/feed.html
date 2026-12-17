@@ -185,7 +185,7 @@
             <!-- Until the sync this page's opening queued is done; then the list reloads. -->
             <div hidden aria-hidden="true"
                  hx-get="{% url 'inbox:sync_status' workspace_id=workspace.id %}?since={{ inbox_sync_queued_at }}"
-                 hx-trigger="every 3s"
+                 hx-trigger="every 5s"
                  hx-swap="none"></div>
             {% endif %}
 
