@@ -658,7 +658,7 @@
                                         @click="setInstagramPostType(accId, 'story')">Story</button>
                             </div>
                             <p x-show="instagramPostTypes[accId] === 'story'"
-                               class="text-[11px] text-stone-400 mt-1.5">A Story shows for 24 hours and takes one image or video (9:16 works best). The caption and first comment are not posted with a Story; stickers, links and music have to be added in the Instagram app.</p>
+                               class="text-[11px] text-stone-400 mt-1.5">Live for 24 hours. One image or video, 9:16 works best.</p>
                         </div>
                         <!-- Feed, Reel and carousel only: hidden for a Story, still submitted so switching back keeps them -->
                         <div x-show="instagramPostTypes[accId] !== 'story' || !accSingleMedia(accId)" class="space-y-3">
@@ -750,7 +750,7 @@
                             <div class="flex items-start justify-between gap-3">
                                 <span class="text-sm text-stone-700">
                                     AI-generated content
-                                    <span class="block text-[11px] text-stone-400 font-normal">Adds Instagram's AI label. Meta requires it for realistic video or audio made or changed with AI, such as a Reel narrated by a realistic AI voice.</span>
+                                    <span class="block text-[11px] text-stone-400 font-normal">Adds Instagram's AI label. Required for realistic AI video or audio.</span>
                                 </span>
                                 <label class="bb-toggle mt-0.5">
                                     <input type="checkbox" :name="'instagram_is_ai_generated_' + accId" value="true"
