@@ -21,4 +21,7 @@ NO_ANALYTICS_PLATFORMS: dict[str, str] = {
     # AnalyticsPlatformConfig: a missing config row now reads as *enabled*, and
     # this is a capability gap, not an admin decision.
     "devto": ("Publishing to DEV.to is supported, but its analytics aren't wired up yet."),
+    # A Discord connection is a webhook: it can post to its channel and read
+    # nothing back, so there are no figures to fetch.
+    "discord": ("Discord doesn't report views or reactions for messages posted to a channel."),
 }

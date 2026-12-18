@@ -67,6 +67,9 @@ PLATFORM_DAILY_POST_LIMIT: dict[str, int] = {
     "mastodon": 200,
     "bluesky": 200,
     "google_business": 50,
+    # A webhook takes about 30 messages a minute; this is a courtesy cap for a
+    # channel people read, not Discord's limit.
+    "discord": 100,
 }
 
 _DEFAULT_FALLBACK = 50
