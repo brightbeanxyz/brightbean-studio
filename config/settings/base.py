@@ -427,6 +427,7 @@ CSP_FORM_ACTION = (
     "https://www.linkedin.com",
     "https://www.pinterest.com",
     "https://www.tiktok.com",
+    "https://discord.com",
 )
 CSP_INCLUDE_NONCE_IN = ["script-src"]
 
@@ -602,6 +603,13 @@ PLATFORM_CREDENTIALS_FROM_ENV = {
     # DEV.to - per-account API key (no OAuth). The key is supplied by the user
     # at connect time, so no app-level credentials apply (same as Bluesky).
     "devto": {},
+    # Discord - one application's OAuth2 client. Connecting a channel creates a
+    # webhook for it, so no bot and no bot token are involved. See the README
+    # "Discord" section and providers/discord.py.
+    "discord": {
+        "client_id": env("PLATFORM_DISCORD_CLIENT_ID", default=""),
+        "client_secret": env("PLATFORM_DISCORD_CLIENT_SECRET", default=""),
+    },
 }
 
 # Publishing engine

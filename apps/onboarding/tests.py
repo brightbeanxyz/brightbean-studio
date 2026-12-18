@@ -221,3 +221,63 @@ class TestConnectionLinkPageTokens:
             assert account.facebook_user_token_expires_at <= timezone.now() + timezone.timedelta(seconds=expiry_seconds)
             assert (account.token_expires_at is None) == promoted
             assert account.connection_status == "connected"
+
+
+@pytest.mark.django_db
+class TestConnectionLinkDiscord:
+    """A client connecting a Discord channel through a connection link."""
+
+    def test_the_channel_is_stored_under_the_servers_name(self, client, workspace, connection_link):
+        import httpx
+
+        from apps.onboarding.models import ConnectionLinkUsage
+        from apps.social_accounts.models import SocialAccount
+        from providers.discord import API_BASE, DiscordProvider
+
+        guild, channel, webhook = "290926792226357250", "345626669224982402", "347114750880120863"
+        secret = "webhook-token-from-discord-for-tests-only"
+        grant = {
+            "access_token": "user-token",
+            "webhook": {"id": webhook, "token": secret, "channel_id": channel, "guild_id": guild},
+        }
+
+        def discord(method, url, **kwargs):
+            request = httpx.Request(method, url)
+            if url == f"{API_BASE}/oauth2/token":
+                return httpx.Response(200, json=grant, request=request)
+            if url == f"{API_BASE}/users/@me/guilds":
+                return httpx.Response(
+                    200, json=[{"id": guild, "name": "Acme Community", "icon": None}], request=request
+                )
+            return httpx.Response(200, json={"id": webhook}, request=request)
+
+        nonce = "nonce-discord"
+        state = _sign_connection_link_state(workspace.id, "discord", connection_link.token, nonce)
+        session = client.session
+        session[CONNECTION_LINK_OAUTH_SESSION_KEY] = {
+            "nonce": nonce,
+            "workspace_id": str(workspace.id),
+            "platform": "discord",
+            "token": connection_link.token,
+        }
+        session.save()
+
+        provider = DiscordProvider({"client_id": "cid", "client_secret": "csecret"})
+        with (
+            patch("apps.onboarding.views._get_provider_for_platform", return_value=provider),
+            patch.object(httpx.Client, "request", side_effect=discord),
+        ):
+            response = client.get(
+                reverse("onboarding:oauth_callback", kwargs={"platform": "discord"}),
+                {"code": "auth-code", "state": state},
+            )
+
+        assert response.status_code == 302
+        assert response.url == reverse("onboarding:connection_page", kwargs={"token": connection_link.token})
+        account = SocialAccount.objects.get(workspace=workspace, platform="discord")
+        assert account.account_platform_id == channel
+        # The client has no login here; someone in the workspace names the channel later.
+        assert account.account_name == "Acme Community"
+        assert account.account_handle == ""
+        assert account.oauth_access_token == f"{guild}:{channel}:{webhook}:{secret}"
+        assert ConnectionLinkUsage.objects.filter(connection_link=connection_link, social_account=account).exists()

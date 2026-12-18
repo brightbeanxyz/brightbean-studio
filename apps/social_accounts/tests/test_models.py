@@ -144,7 +144,10 @@ class TestDisconnectRevocation:
             }
         )
         provider._request = MagicMock()
-        provider.revoke_token("token")
+        # Discord's credential is a webhook, and its provider refuses to build
+        # a request from anything that does not look like one.
+        discord_webhook = "290926792226357250:345626669224982402:347114750880120863:" + "t" * 68
+        provider.revoke_token(discord_webhook if platform == "discord" else "token")
 
         account = SocialAccount(platform=platform)
         calls_out = provider._request.called and platform != "bluesky"

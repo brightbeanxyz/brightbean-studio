@@ -100,6 +100,7 @@ PLATFORM_COLOR: dict[str, str] = {
     "pinterest": "#BD081C",
     "google_business": "#4285F4",
     "mastodon": "#6364FF",
+    "discord": "#5865F2",
 }
 
 # Metrics that contribute to engagement rate (numerator).

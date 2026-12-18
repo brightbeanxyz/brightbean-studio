@@ -24,7 +24,13 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                     {% if account.platform == "youtube" %}<a href="https://www.youtube.com/channel/{{ account.account_platform_id|urlencode }}" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-stone-500 underline underline-offset-2">YouTube</a>{% else %}{% include "social_accounts/partials/_platform_icon.html" with platform=account.platform size="4" %}{% endif %}
                 </span>
             </div>
-            {% if account.account_handle %}
+            {% if account.platform == "discord" %}
+            {# A Discord account is a channel: the handle is its server's name, not an @name. #}
+            <p class="text-xs text-stone-500 truncate">
+                {% if account.account_handle %}{{ account.account_handle }}
+                {% else %}<a href="{% url 'social_accounts:discord_channel' workspace_id=workspace_id account_id=account.id %}" class="font-medium text-orange-600 hover:text-orange-700">Name this channel</a>{% endif %}
+            </p>
+            {% elif account.account_handle %}
             <p class="text-xs text-stone-500 truncate">@{{ account.account_handle|cut:"@" }}</p>
             {% endif %}
             <div class="flex items-center gap-3 mt-2">
@@ -46,6 +52,12 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
             </form>
             {% endif %}
 
+            {% if account.platform == "discord" %}
+            <a href="{% url 'social_accounts:discord_channel' workspace_id=workspace_id account_id=account.id %}" class="inline-flex items-center p-1.5 text-stone-400 hover:text-stone-600 rounded-lg hover:bg-stone-100 transition-colors" title="Channel settings" aria-label="Channel settings">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            </a>
+            {% endif %}
+
             <!-- Disconnect -->
             <button @click="confirmDisconnect = true" class="inline-flex items-center p-1.5 text-stone-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors cursor-pointer" title="Disconnect">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -64,7 +76,10 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                 the whole person and would sever their other connected accounts.
                 {% endcomment %}
                 <p class="text-xs text-stone-500 mb-2">
-                    {% if account.revokes_platform_grant_on_disconnect %}
+                    {% if account.platform == "discord" %}
+                    This deletes the channel's webhook in Discord, which is all the access BrightBean has to it.
+                    Messages already posted stay in the channel.
+                    {% elif account.revokes_platform_grant_on_disconnect %}
                     This revokes BrightBean's access to the account.
                     {% elif account.keeps_platform_grant_on_disconnect %}
                     This removes the account from BrightBean only. To revoke our access entirely,

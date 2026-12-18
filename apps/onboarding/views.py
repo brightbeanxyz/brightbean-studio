@@ -293,7 +293,7 @@ def connection_page(request, token):
 
 
 @csp_update(
-    FORM_ACTION="'self' https://accounts.google.com https://www.facebook.com https://api.instagram.com https://www.instagram.com https://threads.net https://www.threads.com https://www.linkedin.com https://www.pinterest.com https://www.tiktok.com"
+    FORM_ACTION="'self' https://accounts.google.com https://www.facebook.com https://api.instagram.com https://www.instagram.com https://threads.net https://www.threads.com https://www.linkedin.com https://www.pinterest.com https://www.tiktok.com https://discord.com"
 )
 @require_POST
 def connection_oauth_start(request, token):
@@ -525,6 +525,19 @@ def connection_oauth_callback(request, platform):
             request.session["connection_link_error"] = (
                 "No Facebook Pages or linked Instagram professional accounts were found for this login."
             )
+            return redirect("onboarding:connection_page", token=token)
+
+        # Discord: the grant is a webhook for one channel. The client has no
+        # login here, so the channel is named later by someone in the workspace.
+        if platform == PlatformCredential.Platform.DISCORD:
+            from apps.social_accounts.discord_views import connect_discord_channel
+
+            account, _needs_name = connect_discord_channel(
+                provider=provider,
+                tokens=tokens,
+                workspace_id=workspace_id,
+            )
+            ConnectionLinkUsage.objects.get_or_create(connection_link=link, social_account=account)
             return redirect("onboarding:connection_page", token=token)
 
         # Standard single-account flow

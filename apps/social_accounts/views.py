@@ -413,6 +413,22 @@ def oauth_callback(request, platform):
                 messages.warning(request, warning)
                 return redirect("social_accounts:list", workspace_id=workspace_id)
 
+        # Discord: the grant is a webhook for one channel, not an account to
+        # look up, and the channel still needs a name.
+        if platform == PlatformCredential.Platform.DISCORD:
+            from .discord_views import connect_discord_channel
+
+            account, needs_name = connect_discord_channel(
+                provider=provider,
+                tokens=tokens,
+                workspace_id=workspace_id,
+                authorizing_user=request.user,
+            )
+            if needs_name:
+                return redirect("social_accounts:discord_channel", workspace_id=workspace_id, account_id=account.id)
+            messages.success(request, f"Reconnected {account.account_name}.")
+            return redirect("calendar:calendar", workspace_id=workspace_id)
+
         # Standard single-account flow (non-Facebook/Instagram platforms)
         profile = provider.get_profile(tokens.access_token)
         _create_or_update_account(
