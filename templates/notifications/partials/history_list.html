@@ -1,6 +1,9 @@
 {% load humanize %}
 {# HTMX partial - notification history list items, swapped on filter/page change #}
 
+{# Read by "Mark all read" so the list comes back on the page it was on. #}
+<input type="hidden" id="notification-history-page" name="page" value="{{ page }}">
+
 {% if notifications %}
 <div class="divide-y divide-stone-100">
     {% for n in notifications %}
