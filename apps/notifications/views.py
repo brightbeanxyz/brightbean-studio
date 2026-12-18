@@ -12,11 +12,11 @@ from .models import (
     QuietHours,
 )
 
+HISTORY_PAGE_SIZE = 30
+HISTORY_LIST_TARGET = "notification-history-list"
 
-@login_required
-@require_GET
-def notification_drawer(request):
-    """HTMX partial: renders the 50 most recent notifications for the drawer."""
+
+def _render_drawer(request):
     notifications = Notification.objects.filter(user=request.user).order_by("-created_at")[:50]
     return render(
         request,
@@ -27,14 +27,12 @@ def notification_drawer(request):
     )
 
 
-@login_required
-@require_GET
-def notification_list(request):
-    """Full notification history page with filtering."""
-    event_type = request.GET.get("event_type", "")
-    read_status = request.GET.get("read_status", "")
+def _history_context(user, params):
+    """Template context for the history list, filtered and paged by ``params``."""
+    event_type = params.get("event_type", "")
+    read_status = params.get("read_status", "")
 
-    qs = Notification.objects.filter(user=request.user)
+    qs = Notification.objects.filter(user=user)
 
     if event_type:
         qs = qs.filter(event_type=event_type)
@@ -43,25 +41,37 @@ def notification_list(request):
     elif read_status == "unread":
         qs = qs.filter(is_read=False)
 
-    # Pagination
-    page = int(request.GET.get("page", 1))
-    per_page = 30
-    offset = (page - 1) * per_page
-    notifications = qs[offset : offset + per_page]
+    try:
+        page = max(int(params.get("page", 1)), 1)
+    except (TypeError, ValueError):
+        page = 1
+    offset = (page - 1) * HISTORY_PAGE_SIZE
     total = qs.count()
-    has_next = total > offset + per_page
-    has_prev = page > 1
 
-    context = {
-        "notifications": notifications,
+    return {
+        "notifications": qs[offset : offset + HISTORY_PAGE_SIZE],
         "event_types": EventType.choices,
         "selected_event_type": event_type,
         "selected_read_status": read_status,
         "page": page,
-        "has_next": has_next,
-        "has_prev": has_prev,
+        "has_next": total > offset + HISTORY_PAGE_SIZE,
+        "has_prev": page > 1,
         "total": total,
     }
+
+
+@login_required
+@require_GET
+def notification_drawer(request):
+    """HTMX partial: renders the 50 most recent notifications for the drawer."""
+    return _render_drawer(request)
+
+
+@login_required
+@require_GET
+def notification_list(request):
+    """Full notification history page with filtering."""
+    context = _history_context(request.user, request.GET)
 
     if request.htmx:
         return render(request, "notifications/partials/history_list.html", context)
@@ -88,7 +98,15 @@ def mark_all_read(request):
     Notification.objects.filter(user=request.user, is_read=False).update(is_read=True, read_at=timezone.now())
 
     if request.htmx:
-        return notification_drawer(request)
+        # The history page and the drawer both post here; each gets its own
+        # list back. The history page sends its filters and page along.
+        if request.htmx.target == HISTORY_LIST_TARGET:
+            return render(
+                request,
+                "notifications/partials/history_list.html",
+                _history_context(request.user, request.POST),
+            )
+        return _render_drawer(request)
     return JsonResponse({"ok": True})
 
 
