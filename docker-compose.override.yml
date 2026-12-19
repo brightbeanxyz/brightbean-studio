@@ -22,7 +22,7 @@ services:
       - DATABASE_URL=postgres://postgres:postgres@postgres:5432/brightbean
 
   tailwind:
-    image: node:20-slim
+    image: node:26-slim
     working_dir: /app/theme/static_src
     command: sh -c "npm ci && npm run start"
     volumes:

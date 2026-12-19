@@ -1,3 +1,13 @@
+# Tailwind CSS is built in its own Node.js stage, so the runtime image
+# ships without Node.js and npm.
+FROM node:26-slim AS assets
+
+WORKDIR /app
+
+COPY . .
+
+RUN cd theme/static_src && npm ci && npm run build
+
 FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -10,18 +20,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev gcc curl ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js for Tailwind build
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Build Tailwind CSS
-RUN cd theme/static_src && npm ci && npm run build
+# Tailwind CSS from the assets stage
+COPY --from=assets /app/theme/static/css/dist/ theme/static/css/dist/
 
 # Collect static files
 RUN DJANGO_SETTINGS_MODULE=config.settings.production \
