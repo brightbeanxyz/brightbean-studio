@@ -99,6 +99,7 @@ def _detail_context(workspace, message, *, actor=None):
         "reply_eligibility": inbox_services.reply_eligibility(message, origin="web_inbox", actor=actor),
         "dm_conversation": dm_conversation,
         "dm_inbound_count": len(inbound),
+        "can_moderate_comment": inbox_services.can_moderate_comment(message),
     }
 
 
@@ -465,6 +466,49 @@ def discard_reply_draft(request, workspace_id, reply_id):
     message.refresh_from_db()
     return render(
         request, "inbox/partials/_message_panel.html", _detail_context(workspace, message, actor=request.user)
+    )
+
+
+# --- Comment Moderation ---
+
+
+def _moderation_panel(request, workspace, message, action):
+    """Run a moderation action and re-render the panel with its outcome."""
+    error = ""
+    try:
+        action()
+    except inbox_services.ModerationError as exc:
+        error = str(exc)
+    message.refresh_from_db()
+    context = _detail_context(workspace, message, actor=request.user)
+    context["moderation_error"] = error
+    return render(request, "inbox/partials/_message_panel.html", context)
+
+
+@login_required
+@require_permission("reply_from_inbox")
+@require_POST
+def hide_comment(request, workspace_id, message_id):
+    """Hide a comment on the platform, or show it again."""
+    workspace = _get_workspace(request, workspace_id)
+    message = get_object_or_404(InboxMessage, id=message_id, workspace=workspace)
+    hidden = request.POST.get("hidden")
+    if hidden not in {"true", "false"}:
+        return HttpResponse("Invalid value.", status=400)
+    return _moderation_panel(
+        request, workspace, message, lambda: inbox_services.set_comment_hidden(message, hidden=hidden == "true")
+    )
+
+
+@login_required
+@require_permission("reply_from_inbox")
+@require_POST
+def delete_comment(request, workspace_id, message_id):
+    """Permanently delete a comment from the platform."""
+    workspace = _get_workspace(request, workspace_id)
+    message = get_object_or_404(InboxMessage, id=message_id, workspace=workspace)
+    return _moderation_panel(
+        request, workspace, message, lambda: inbox_services.delete_comment(message, actor=request.user)
     )
 
 

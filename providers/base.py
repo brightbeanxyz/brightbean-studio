@@ -296,6 +296,14 @@ class SocialProvider(ABC):
         """
         raise NotImplementedError(f"{self.platform_name} does not support comment replies")
 
+    def set_comment_hidden(self, access_token: str, comment_id: str, hidden: bool) -> None:
+        """Hide a comment on the account's own post, or show it again."""
+        raise NotImplementedError(f"{self.platform_name} does not support hiding comments")
+
+    def delete_comment(self, access_token: str, comment_id: str) -> None:
+        """Permanently delete a comment from the account's own post."""
+        raise NotImplementedError(f"{self.platform_name} does not support deleting comments")
+
     # ------------------------------------------------------------------
     # Webhooks (optional - override per provider)
     # ------------------------------------------------------------------
