@@ -19,6 +19,8 @@ urlpatterns = [
     path("replies/<uuid:reply_id>/send/", views.send_reply_draft, name="send_reply_draft"),
     path("replies/<uuid:reply_id>/discard/", views.discard_reply_draft, name="discard_reply_draft"),
     # Internal notes
+    path("<uuid:message_id>/comment/hide/", views.hide_comment, name="hide_comment"),
+    path("<uuid:message_id>/comment/delete/", views.delete_comment, name="delete_comment"),
     path("<uuid:message_id>/note/", views.add_note, name="add_note"),
     # Assignment
     path("<uuid:message_id>/assign/", views.assign_message, name="assign"),

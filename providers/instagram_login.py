@@ -22,9 +22,11 @@ from .base import SocialProvider
 from .exceptions import APIError, OAuthError, ProviderError, PublishError
 from .instagram_publish import ai_disclosure_fields, collaborator_fields, reel_cover_fields
 from .meta_comments import (
+    delete_instagram_comment,
     fetch_instagram_comments,
     find_own_instagram_comment,
     resolve_comment_reply_target,
+    set_instagram_comment_hidden,
 )
 from .meta_insights import fetch_insights_safe
 from .meta_messaging import (
@@ -678,6 +680,25 @@ class InstagramLoginProvider(SocialProvider):
         )
         data = resp.json()
         return ReplyResult(platform_message_id=data.get("id", ""), extra=data)
+
+    def set_comment_hidden(self, access_token: str, comment_id: str, hidden: bool) -> None:
+        set_instagram_comment_hidden(
+            self._request,
+            platform=self.platform_name,
+            api_base=API_BASE,
+            access_token=access_token,
+            comment_id=comment_id,
+            hidden=hidden,
+        )
+
+    def delete_comment(self, access_token: str, comment_id: str) -> None:
+        delete_instagram_comment(
+            self._request,
+            platform=self.platform_name,
+            api_base=API_BASE,
+            access_token=access_token,
+            comment_id=comment_id,
+        )
 
     # ------------------------------------------------------------------
     # Webhooks

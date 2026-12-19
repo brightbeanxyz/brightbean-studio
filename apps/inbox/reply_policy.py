@@ -41,6 +41,9 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
         "human_agent": False,
     }
     account = message.social_account
+    if (message.extra or {}).get("comment_deleted_at"):
+        result.update(can_send=False, window="unavailable", reason="This comment was deleted from the platform.")
+        return result
     if message.message_type != "dm" or account.platform not in META_DM_PLATFORMS:
         return result
     result.update(can_send=False, window="unavailable")

@@ -1,0 +1,28 @@
+{% if message.extra.comment_deleted_at %}
+<p class="mt-3 text-[12px] text-stone-500">This comment was deleted from {{ message.social_account.get_platform_display }}.</p>
+{% elif can_moderate_comment %}
+<div class="flex flex-wrap items-center gap-2 mt-3">
+    <button type="button"
+            hx-post="{% url 'inbox:hide_comment' workspace_id=workspace.id message_id=message.id %}"
+            hx-vals='{"hidden": "{% if message.extra.comment_hidden %}false{% else %}true{% endif %}"}'
+            hx-target="#inbox-detail-panel"
+            hx-swap="innerHTML"
+            hx-disabled-elt="this"
+            class="px-3 py-1 text-[12px] font-semibold text-stone-600 bg-white rounded-full border border-stone-200 hover:bg-stone-50 transition-colors cursor-pointer disabled:opacity-40">
+        {% if message.extra.comment_hidden %}Unhide comment{% else %}Hide comment{% endif %}
+    </button>
+    <button type="button"
+            hx-post="{% url 'inbox:delete_comment' workspace_id=workspace.id message_id=message.id %}"
+            hx-confirm="Delete this comment from Instagram? This cannot be undone."
+            hx-target="#inbox-detail-panel"
+            hx-swap="innerHTML"
+            hx-disabled-elt="this"
+            class="px-3 py-1 text-[12px] font-semibold text-red-700 bg-white rounded-full border border-red-200 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-40">
+        Delete comment
+    </button>
+    {% if message.extra.comment_hidden %}<span class="text-[12px] text-stone-500">Hidden on Instagram</span>{% endif %}
+</div>
+{% endif %}
+{% if moderation_error %}
+<p role="alert" class="mt-2 text-[12px] text-red-700">{{ moderation_error }}</p>
+{% endif %}
