@@ -786,6 +786,8 @@
             {% include "partials/_review_banner.html" %}
             {% endif %}
 
+            {% include "about/_sidebar_source_link.html" %}
+
             <!-- Organization footer -->
             <div class="sidebar-org-footer border-t border-stone-100 relative px-3 py-3" x-data="{ orgMenuOpen: false }"
                  :class="sidebarCollapsed ? 'px-2 py-2' : 'px-3 py-3'">
@@ -927,8 +929,9 @@
     {% include "onboarding/partials/_checklist.html" %}
 
     {% else %}
-    <main class="auth-bg min-h-screen flex items-center justify-center py-12 px-4" style="font-family: var(--font-body);">
+    <main class="auth-bg min-h-screen flex flex-col items-center justify-center py-12 px-4" style="font-family: var(--font-body);">
         {% block auth_content %}{% endblock %}
+        {% include "about/_public_footer.html" %}
     </main>
     {% endif %}
 
