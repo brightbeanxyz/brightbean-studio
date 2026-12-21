@@ -8,6 +8,12 @@ class MediaLibraryConfig(AppConfig):
 
     def ready(self):
         from django.db.models.signals import post_migrate
+        from pillow_heif import register_heif_opener
+
+        # Teach Pillow to open HEIF/HEIC. The registration is global and has to
+        # happen before the first Image.open, so it belongs at app startup
+        # rather than next to any one call site.
+        register_heif_opener()
 
         post_migrate.connect(self._register_tasks, sender=self)
 

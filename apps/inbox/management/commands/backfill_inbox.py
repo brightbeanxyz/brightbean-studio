@@ -9,6 +9,11 @@ from apps.inbox.tasks import InboxSyncEngine, _related_post_key, resolve_related
 from apps.social_accounts.models import SocialAccount
 from providers import get_provider
 
+# Providers whose routine poll reads only an account's latest posts and whose
+# ``deep`` walks every post, so a backfill finds a comment in the window on an
+# older post too.
+_POST_WALK_PLATFORMS = ("linkedin_personal", "linkedin_company")
+
 
 class Command(BaseCommand):
     help = "Backfill historical inbox messages for connected accounts."
@@ -64,11 +69,12 @@ class Command(BaseCommand):
                 # walk ignore the flag.
                 count = 0
                 page_token = None
-                base_kwargs = (
-                    youtube_message_kwargs(account, since=since, deep=True, skip_stored_replies=False)
-                    if account.platform == "youtube"
-                    else {"since": since}
-                )
+                if account.platform == "youtube":
+                    base_kwargs = youtube_message_kwargs(account, since=since, deep=True, skip_stored_replies=False)
+                elif account.platform in _POST_WALK_PLATFORMS:
+                    base_kwargs = {"since": since, "deep": True}
+                else:
+                    base_kwargs = {"since": since}
                 while True:
                     kwargs = dict(base_kwargs)
                     if page_token:

@@ -1,12 +1,15 @@
 """Views for the Unified Social Inbox (F-3.1)."""
 
 import logging
+import uuid
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from apps.members.decorators import require_permission
@@ -17,6 +20,16 @@ from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 
 from . import services as inbox_services
+from .conversations import (
+    annotate_dm_conversations,
+    build_dm_conversation_thread,
+    collapse_dm_conversations,
+    dm_conversation_filter,
+    dm_item_starts_group,
+    dm_thread_queryset,
+    group_dm_thread,
+    sync_dm_thread_status,
+)
 from .forms import (
     AssignForm,
     BulkActionForm,
@@ -47,17 +60,29 @@ def _detail_context(workspace, message, *, actor=None):
     team_members = WorkspaceMembership.objects.filter(
         workspace=workspace,
     ).select_related("user")
-    replies = list(message.replies.select_related("author"))
-    notes = list(message.internal_notes.select_related("author"))
-    # Sent replies sit in the chronological thread; drafts (and failed
-    # sends awaiting a retry) are pending work, surfaced by the composer.
-    sent_replies = [r for r in replies if r.status == InboxReply.Status.SENT]
-    draft_replies = [r for r in replies if r.status != InboxReply.Status.SENT]
-    thread = sorted(
-        [("reply", r, r.sent_at or r.created_at) for r in sent_replies] + [("note", n, n.created_at) for n in notes],
-        key=lambda x: x[2],
-    )
     child_messages = InboxMessage.objects.filter(parent_message=message).select_related("social_account")
+
+    dm_conversation = message.message_type == InboxMessage.MessageType.DM
+    if dm_conversation:
+        # One conversation = every inbound DM from this customer on this
+        # account, plus our replies/notes on any of them. Replies, status and
+        # assignment act on the newest message, whichever row was opened.
+        thread, draft_replies, inbound = build_dm_conversation_thread(message)
+        thread = group_dm_thread(thread)
+        message = inbound[-1] if inbound else message
+    else:
+        inbound = [message]
+        replies = list(message.replies.select_related("author"))
+        notes = list(message.internal_notes.select_related("author"))
+        # Sent replies sit in the chronological thread; drafts (and failed
+        # sends awaiting a retry) are pending work, surfaced by the composer.
+        sent_replies = [r for r in replies if r.status == InboxReply.Status.SENT]
+        draft_replies = [r for r in replies if r.status != InboxReply.Status.SENT]
+        thread = sorted(
+            [("reply", r, r.sent_at or r.created_at) for r in sent_replies]
+            + [("note", n, n.created_at) for n in notes],
+            key=lambda x: x[2],
+        )
     return {
         "workspace": workspace,
         "message": message,
@@ -72,7 +97,20 @@ def _detail_context(workspace, message, *, actor=None):
         "status_choices": InboxMessage.Status.choices,
         "attachments": message.attachments,
         "reply_eligibility": inbox_services.reply_eligibility(message, origin="web_inbox", actor=actor),
+        "dm_conversation": dm_conversation,
+        "dm_inbound_count": len(inbound),
     }
+
+
+def _appended_item_context(message, kind, obj):
+    """Context for a reply/note the composer appends to the open thread.
+
+    In a DM conversation it is drawn as a chat bubble like the rest of the
+    thread, with a timestamp only if it starts a new group.
+    """
+    if message.message_type != InboxMessage.MessageType.DM:
+        return {"dm_conversation": False}
+    return {"dm_conversation": True, "starts_group": dm_item_starts_group(message, kind, obj)}
 
 
 def _get_workspace(request, workspace_id):
@@ -92,11 +130,57 @@ def _get_workspace(request, workspace_id):
 # --- Main Feed ---
 
 
+def _feed_page(qs, workspace):
+    """First page of the feed, one row per DM conversation."""
+    return annotate_dm_conversations(collapse_dm_conversations(qs)[:MESSAGES_PER_PAGE], workspace)
+
+
+def _filter_values(request, name):
+    """Selected values for a filter, without the blanks.
+
+    Every filter dropdown submits its field even when "All ..." is chosen, as an
+    empty string. Treating that as a value matched no message at all.
+    """
+    return [value for value in request.GET.getlist(name) if value]
+
+
+def _uuid_filter_values(request, name):
+    """Selected ids for a filter, keeping only well-formed UUIDs.
+
+    A stale bookmark or a hand-edited URL is just a filter that doesn't apply,
+    not a reason to answer 500 (the UUID column rejects the value outright).
+    """
+    values = []
+    for value in _filter_values(request, name):
+        try:
+            values.append(uuid.UUID(value))
+        except ValueError:
+            continue
+    return values
+
+
+def _date_filter_value(request, name):
+    """A ``YYYY-MM-DD`` filter value as a date, or None when absent or invalid."""
+    try:
+        return parse_date(request.GET.get(name, "").strip())
+    except ValueError:  # well-formed but impossible, like 2026-13-45
+        return None
+
+
 @login_required
 @require_permission("use_inbox")
 def inbox_feed(request, workspace_id):
     """Main inbox feed with filtering, pagination, and split-panel layout."""
     workspace = _get_workspace(request, workspace_id)
+    sync_queued = False
+    if not request.htmx:
+        # Opening the inbox, not a filter or page change inside it: catch up
+        # channels whose routine poll may be hours away (``youtube_cadence``).
+        # The page then asks ``inbox_sync_status`` until that sync is done,
+        # and reloads its list.
+        from .tasks import request_inbox_sync
+
+        sync_queued = request_inbox_sync(workspace.id)
 
     qs = InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to")
 
@@ -108,35 +192,37 @@ def inbox_feed(request, workspace_id):
         qs = qs.filter(assigned_to__isnull=True)
 
     # Filters
-    platforms = request.GET.getlist("platform")
+    platforms = _filter_values(request, "platform")
     if platforms:
         qs = qs.filter(social_account__platform__in=platforms)
 
-    accounts = request.GET.getlist("account")
+    accounts = _uuid_filter_values(request, "account")
     if accounts:
         qs = qs.filter(social_account_id__in=accounts)
 
-    types = request.GET.getlist("type")
+    types = _filter_values(request, "type")
     if types:
         qs = qs.filter(message_type__in=types)
 
-    statuses = request.GET.getlist("status")
+    statuses = _filter_values(request, "status")
     if statuses:
         qs = qs.filter(status__in=statuses)
 
     assigned = request.GET.get("assigned")
-    if assigned:
-        qs = qs.filter(assigned_to__isnull=True) if assigned == "unassigned" else qs.filter(assigned_to_id=assigned)
+    if assigned == "unassigned":
+        qs = qs.filter(assigned_to__isnull=True)
+    elif assignees := _uuid_filter_values(request, "assigned"):
+        qs = qs.filter(assigned_to_id=assignees[0])
 
-    sentiments = request.GET.getlist("sentiment")
+    sentiments = _filter_values(request, "sentiment")
     if sentiments:
         qs = qs.filter(sentiment__in=sentiments)
 
-    date_from = request.GET.get("date_from")
+    date_from = _date_filter_value(request, "date_from")
     if date_from:
         qs = qs.filter(received_at__date__gte=date_from)
 
-    date_to = request.GET.get("date_to")
+    date_to = _date_filter_value(request, "date_to")
     if date_to:
         qs = qs.filter(received_at__date__lte=date_to)
 
@@ -144,7 +230,7 @@ def inbox_feed(request, workspace_id):
     if q:
         qs = qs.filter(Q(body__icontains=q) | Q(sender_name__icontains=q) | Q(sender_handle__icontains=q))
 
-    messages = qs[:MESSAGES_PER_PAGE]
+    messages = _feed_page(qs, workspace)
 
     # SLA config for countdown display
     sla_config = InboxSLAConfig.objects.filter(workspace=workspace, is_active=True).first()
@@ -167,15 +253,18 @@ def inbox_feed(request, workspace_id):
         "team_members": team_members,
         "social_accounts": social_accounts,
         "current_view": view,
+        "inbox_sync_queued_at": int(timezone.now().timestamp()) if sync_queued else None,
         "active_filters": {
             "platform": platforms,
-            "account": accounts,
+            # Strings, as the request carried them, so templates compare them
+            # against option values without caring that they were validated.
+            "account": [str(account_id) for account_id in accounts],
             "type": types,
             "status": statuses,
             "assigned": assigned,
             "sentiment": sentiments,
-            "date_from": date_from,
-            "date_to": date_to,
+            "date_from": date_from.isoformat() if date_from else "",
+            "date_to": date_to.isoformat() if date_to else "",
             "q": q,
         },
     }
@@ -183,6 +272,39 @@ def inbox_feed(request, workspace_id):
     if request.htmx:
         return render(request, "inbox/partials/_message_list.html", context)
     return render(request, "inbox/feed.html", context)
+
+
+# How long an open inbox waits on the sync its opening queued. The task runs on
+# the one general worker slot, which may first finish a routine inbox cycle or
+# another long task, so minutes rather than seconds.
+_OPEN_SYNC_WATCH_SECONDS = 10 * 60
+
+
+@login_required
+@require_permission("use_inbox")
+def inbox_sync_status(request, workspace_id):
+    """Whether the sync queued on opening the inbox is done (polled by HTMX).
+
+    204 while it is queued or running. Then 286, which stops HTMX polling, with
+    an ``inboxSynced`` event that reloads the open list; the reload is an HTMX
+    request, so it queues no other poll. Ten minutes on, 286 with no event.
+    """
+    from background_task.models import Task
+
+    workspace = _get_workspace(request, workspace_id)
+    try:
+        queued_at = float(request.GET.get("since", ""))
+    except ValueError:
+        queued_at = 0.0
+    if timezone.now().timestamp() - queued_at > _OPEN_SYNC_WATCH_SECONDS:
+        return HttpResponse(status=286)
+    if Task.objects.filter(
+        task_name="apps.inbox.tasks.sync_workspace_inbox_now", task_params__contains=str(workspace.id)
+    ).exists():
+        return HttpResponse(status=204)
+    response = HttpResponse(status=286)
+    response["HX-Trigger"] = "inboxSynced"
+    return response
 
 
 # --- Message Detail ---
@@ -199,8 +321,11 @@ def message_detail(request, workspace_id, message_id):
         workspace=workspace,
     )
 
-    # Mark as read → open
-    if message.status == InboxMessage.Status.UNREAD:
+    # Mark conversation as read → open (all DMs from this peer, or just this row)
+    if message.message_type == InboxMessage.MessageType.DM:
+        dm_thread_queryset(message).filter(status=InboxMessage.Status.UNREAD).update(status=InboxMessage.Status.OPEN)
+        message.refresh_from_db()
+    elif message.status == InboxMessage.Status.UNREAD:
         message.status = InboxMessage.Status.OPEN
         message.save(update_fields=["status"])
 
@@ -258,7 +383,12 @@ def send_reply(request, workspace_id, message_id):
         response["HX-Reply-Failed"] = "1"
         return response
 
-    context = {"reply": reply, "workspace": workspace, "message": message}
+    context = {
+        "reply": reply,
+        "workspace": workspace,
+        "message": message,
+        **_appended_item_context(message, "reply", reply),
+    }
     return render(request, "inbox/partials/_reply_item.html", context)
 
 
@@ -359,7 +489,12 @@ def add_note(request, workspace_id, message_id):
         body=form.cleaned_data["body"],
     )
 
-    context = {"note": note, "workspace": workspace, "message": message}
+    context = {
+        "note": note,
+        "workspace": workspace,
+        "message": message,
+        **_appended_item_context(message, "note", note),
+    }
     return render(request, "inbox/partials/_note_item.html", context)
 
 
@@ -393,6 +528,8 @@ def assign_message(request, workspace_id, message_id):
         message.assigned_to = None
 
     message.save(update_fields=["assigned_to"])
+    if message.message_type == InboxMessage.MessageType.DM:
+        dm_thread_queryset(message).exclude(pk=message.pk).update(assigned_to=message.assigned_to)
 
     # Notify the assignee
     if message.assigned_to and message.assigned_to != request.user:
@@ -428,6 +565,8 @@ def change_status(request, workspace_id, message_id):
 
     message.status = form.cleaned_data["status"]
     message.save(update_fields=["status"])
+    if message.message_type == InboxMessage.MessageType.DM:
+        sync_dm_thread_status(message, message.status)
 
     context = _detail_context(workspace, message, actor=request.user)
     return render(request, "inbox/partials/_message_panel.html", context)
@@ -474,7 +613,9 @@ def bulk_action(request, workspace_id):
     action = form.cleaned_data["action"]
     value = form.cleaned_data.get("value", "")
 
-    qs = InboxMessage.objects.filter(id__in=message_ids, workspace=workspace)
+    selected = InboxMessage.objects.filter(id__in=message_ids, workspace=workspace)
+    # A DM row in the feed stands for its whole conversation.
+    qs = InboxMessage.objects.filter(dm_conversation_filter(selected), workspace=workspace)
 
     if action == "mark_read":
         qs.filter(status=InboxMessage.Status.UNREAD).update(status=InboxMessage.Status.OPEN)
@@ -488,9 +629,9 @@ def bulk_action(request, workspace_id):
             qs.update(assigned_to=membership.user)
 
     # Re-fetch and return updated list
-    messages = InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to")[
-        :MESSAGES_PER_PAGE
-    ]
+    messages = _feed_page(
+        InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to"), workspace
+    )
 
     context = {"workspace": workspace, "inbox_messages": messages}
     return render(request, "inbox/partials/_message_list.html", context)

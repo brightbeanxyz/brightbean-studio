@@ -4,7 +4,7 @@ Context: pending_assets, workspace.
 {% endcomment %}
 
 {% for asset in pending_assets %}
-<div class="media-thumb">
+<div class="media-thumb" data-media-type="{{ asset.media_type }}">
     {% if asset.is_video %}
     <video src="{{ asset.file.url }}#t=0.5" data-asset-id="{{ asset.id }}" class="w-full h-full object-cover" muted preload="metadata"></video>
     <div class="absolute inset-0 flex items-center justify-center pointer-events-none">

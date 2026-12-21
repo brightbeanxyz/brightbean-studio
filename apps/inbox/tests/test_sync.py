@@ -8,7 +8,7 @@ import pytest
 from django.utils import timezone
 
 from apps.inbox.models import InboxMessage
-from apps.inbox.tasks import InboxSyncEngine
+from apps.inbox.tasks import _YOUTUBE_ROUTINE_POLLS, InboxSyncEngine
 from apps.social_accounts.models import SocialAccount
 from providers.exceptions import APIError, QuotaExceededError, TokenExpiredError
 from providers.instagram import InstagramProvider
@@ -20,7 +20,9 @@ from providers.youtube import YouTubeMessageBatch
 def workspace(db, organization):
     from apps.workspaces.models import Workspace
 
-    return Workspace.objects.create(name="Sync WS", organization=organization)
+    # In use, so its channels poll on their comment tier, not the daily one an
+    # unused workspace gets (``apps.inbox.youtube_cadence``).
+    return Workspace.objects.create(name="Sync WS", organization=organization, last_used_at=timezone.now())
 
 
 @pytest.fixture
@@ -126,8 +128,10 @@ def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, 
 
     connected_account.refresh_from_db()
     assert connected_account.instagram_dm_poll_state == {}
-    assert calls[100][0].endswith("/busy/messages")
-    assert calls[100][1] == "99"
+    # Each poll first lists the newest chats, then resumes the half-read one.
+    assert calls[100][0].endswith("/conversations")
+    assert calls[101][0].endswith("/busy/messages")
+    assert calls[101][1] == "99"
     assert InboxMessage.objects.filter(social_account=connected_account, platform_message_id="later-dm").exists()
 
 
@@ -559,22 +563,515 @@ def test_youtube_is_not_repolled_inside_its_platform_floor(workspace):
     provider.get_messages.assert_not_called()
 
 
-@pytest.mark.django_db
-def test_youtube_is_polled_once_past_its_platform_floor(workspace):
-    account = _youtube_account(workspace)
-    account.inbox_last_polled_at = timezone.now() - timedelta(minutes=45)
+def _with_comments(account, count, *, days_ago=1):
+    InboxMessage.objects.bulk_create(
+        InboxMessage(
+            workspace=account.workspace,
+            social_account=account,
+            platform_message_id=f"tier-{account.pk}-{i}",
+            sender_name="Commenter",
+            body="hi",
+            message_type=InboxMessage.MessageType.COMMENT,
+            received_at=timezone.now() - timedelta(days=days_ago),
+        )
+        for i in range(count)
+    )
+
+
+def _sync_youtube(account, *, minutes_since_poll, provider=None):
+    account.inbox_last_polled_at = timezone.now() - timedelta(minutes=minutes_since_poll)
     account.inbox_last_deep_sweep_at = timezone.now()
     account.save(update_fields=["inbox_last_polled_at", "inbox_last_deep_sweep_at"])
+    if provider is None:
+        provider = MagicMock()
+        provider.credentials = {}
+        provider.get_messages.return_value = []
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        InboxSyncEngine().sync_all()
+    return provider
 
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("comments", "interval_minutes"),
+    [(301, 30), (300, 60), (31, 60), (30, 180), (6, 180), (5, 360), (1, 360), (0, 720)],
+)
+def test_youtube_polls_on_the_tier_of_its_last_30_days_of_comments(workspace, comments, interval_minutes):
+    account = _youtube_account(workspace)
+    _with_comments(account, comments)
+    assert not _sync_youtube(account, minutes_since_poll=interval_minutes - 5).get_messages.called
+    assert _sync_youtube(account, minutes_since_poll=interval_minutes + 5).get_messages.called
+    account.refresh_from_db()
+    assert account.inbox_last_polled_at > timezone.now() - timedelta(minutes=1)
+
+
+@pytest.mark.django_db
+def test_comments_older_than_30_days_do_not_count_toward_the_tier(workspace):
+    account = _youtube_account(workspace)
+    _with_comments(account, 400, days_ago=31)
+    assert not _sync_youtube(account, minutes_since_poll=60).get_messages.called
+
+
+@pytest.mark.django_db
+def test_an_unused_workspace_polls_daily_and_skips_the_deep_sweep(workspace):
+    workspace.last_used_at = timezone.now() - timedelta(days=31)
+    workspace.save(update_fields=["last_used_at"])
+    account = _youtube_account(workspace)
+    _with_comments(account, 500)
+    assert not _sync_youtube(account, minutes_since_poll=23 * 60).get_messages.called
+
+    account.inbox_last_deep_sweep_at = timezone.now() - timedelta(days=8)
+    account.inbox_last_polled_at = timezone.now() - timedelta(hours=25)
+    account.save(update_fields=["inbox_last_deep_sweep_at", "inbox_last_polled_at"])
     provider = MagicMock()
     provider.credentials = {}
     provider.get_messages.return_value = []
     with patch("apps.inbox.tasks.get_provider", return_value=provider):
         InboxSyncEngine().sync_all()
+    assert provider.get_messages.call_args.kwargs["deep"] is False
 
-    provider.get_messages.assert_called_once()
+
+@pytest.mark.django_db
+def test_a_workspace_never_opened_counts_as_unused(workspace):
+    workspace.last_used_at = None
+    workspace.save(update_fields=["last_used_at"])
+    account = _youtube_account(workspace)
+    _with_comments(account, 500)
+    assert not _sync_youtube(account, minutes_since_poll=60).get_messages.called
+
+
+@pytest.mark.django_db
+def test_inbox_use_through_the_api_keeps_a_workspace_in_use(workspace):
+    from apps.api_keys.models import ApiKeyUsageHourly
+
+    workspace.last_used_at = None
+    workspace.save(update_fields=["last_used_at"])
+    ApiKeyUsageHourly.objects.create(
+        actor="oauth:someone",
+        hour_start=timezone.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=3),
+        action="mcp.tools/call:list_inbox_messages",
+        status_code=200,
+        count=1,
+        last_seen_at=timezone.now(),
+        workspace=workspace,
+    )
+    account = _youtube_account(workspace)
+    _with_comments(account, 500)
+    assert _sync_youtube(account, minutes_since_poll=35).get_messages.called
+
+
+@pytest.mark.django_db
+def test_a_channel_that_just_published_polls_at_least_every_three_hours(workspace):
+    from apps.composer.models import PlatformPost, Post
+
+    workspace.last_used_at = None
+    workspace.save(update_fields=["last_used_at"])
+    account = _youtube_account(workspace)
+    PlatformPost.objects.create(
+        post=Post.objects.create(workspace=workspace, caption="New video"),
+        social_account=account,
+        platform_post_id="new-video",
+        status="published",
+        published_at=timezone.now() - timedelta(hours=5),
+    )
+    assert not _sync_youtube(account, minutes_since_poll=170).get_messages.called
+    assert _sync_youtube(account, minutes_since_poll=185).get_messages.called
+
+
+def _caught_up_channel(workspace, *, newest_hours_ago=6):
+    """A channel whose history is imported, with its newest stored comment ``newest_hours_ago``."""
+    account = _youtube_account(workspace)
+    account.inbox_last_deep_sweep_at = timezone.now()
+    account.save(update_fields=["inbox_last_deep_sweep_at"])
+    held = timezone.now() - timedelta(hours=newest_hours_ago)
+    InboxMessage.objects.create(
+        workspace=workspace,
+        social_account=account,
+        platform_message_id="stored-newest",
+        sender_name="Viewer",
+        body="hi",
+        message_type=InboxMessage.MessageType.COMMENT,
+        received_at=held,
+    )
+    return account, held
+
+
+def _youtube_provider(*batches):
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.side_effect = list(batches)
+    return provider
+
+
+def _poll_due(account, provider):
+    """One inbox cycle with ``account`` due, then the account as it was saved."""
     account.refresh_from_db()
-    assert account.inbox_last_polled_at > timezone.now() - timedelta(minutes=1)
+    account.inbox_last_polled_at = timezone.now() - timedelta(days=1)
+    account.save(update_fields=["inbox_last_polled_at"])
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        InboxSyncEngine().sync_all()
+    account.refresh_from_db()
+    return account
+
+
+def _walk(account):
+    return (
+        account.inbox_routine_cursor,
+        account.inbox_routine_since,
+        account.inbox_routine_polls,
+        account.inbox_routine_newest,
+    )
+
+
+def _calls(provider):
+    return [(c.kwargs["since"], c.kwargs.get("page_token")) for c in provider.get_messages.call_args_list]
+
+
+@pytest.mark.django_db
+def test_a_capped_routine_poll_resumes_from_the_same_since_then_lets_it_go(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        YouTubeMessageBatch([_comment("burst-middle", minutes_ago=120)], next_page_token="page-10"),
+        YouTubeMessageBatch([_comment("burst-oldest", minutes_ago=300)]),
+        YouTubeMessageBatch([]),
+        YouTubeMessageBatch([]),
+    )
+
+    _poll_due(account, provider)
+    newest = InboxMessage.objects.get(social_account=account, platform_message_id="burst-newest").received_at
+    # Read from the newest stored comment now, the next poll would skip the
+    # comments between it and the burst.
+    assert _walk(account) == ("page-5", held, 1, newest)
+    _poll_due(account, provider)
+    _poll_due(account, provider)
+    assert _walk(account) == ("", None, 0, newest)
+    _poll_due(account, provider)
+    _poll_due(account, provider)
+
+    assert _calls(provider) == [
+        (held, None),
+        (held, "page-5"),
+        (held, "page-10"),
+        (newest, None),
+        # Read once from the walk's first poll; then from the newest stored again.
+        (newest, None),
+    ]
+    assert _walk(account) == ("", None, 0, None)
+
+
+@pytest.mark.django_db
+def test_after_a_walk_a_newer_reply_on_an_older_page_does_not_raise_the_since(workspace):
+    """Pages run by top-level comment time: a late page can hold a reply newer than the first page."""
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("top-new", minutes_ago=60)], next_page_token="page-5"),
+        YouTubeMessageBatch([_comment("reply-on-old-thread", minutes_ago=1)]),
+        YouTubeMessageBatch([]),
+    )
+    for _ in range(3):
+        _poll_due(account, provider)
+    first = InboxMessage.objects.get(social_account=account, platform_message_id="top-new").received_at
+    assert _calls(provider)[2] == (first, None)
+
+
+@pytest.mark.django_db
+def test_a_capped_first_poll_of_an_empty_channel_still_resumes(workspace):
+    account = _youtube_account(workspace)
+    account.inbox_last_deep_sweep_at = timezone.now()
+    account.save(update_fields=["inbox_last_deep_sweep_at"])
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        YouTubeMessageBatch([]),
+    )
+    _poll_due(account, provider)
+    assert account.inbox_routine_polls == 1
+    _poll_due(account, provider)
+    assert _calls(provider) == [(None, None), (None, "page-5")]
+
+
+@pytest.mark.django_db
+def test_a_capped_routine_poll_gives_up_after_its_last_poll(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        *(YouTubeMessageBatch([], next_page_token=f"page-{5 * (n + 1)}") for n in range(_YOUTUBE_ROUTINE_POLLS))
+    )
+    for _ in range(_YOUTUBE_ROUTINE_POLLS - 1):
+        _poll_due(account, provider)
+    assert account.inbox_routine_since == held
+    _poll_due(account, provider)
+
+    assert provider.get_messages.call_count == _YOUTUBE_ROUTINE_POLLS
+    assert _walk(account)[:3] == ("", None, 0)
+
+
+@pytest.mark.django_db
+def test_a_resumed_poll_that_fails_starts_again_from_the_top_with_the_same_since(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        APIError("invalid page token", status_code=400),
+        YouTubeMessageBatch([], next_page_token="page-5"),
+    )
+    _poll_due(account, provider)
+    _poll_due(account, provider)
+    assert _walk(account)[:3] == ("", held, 2)
+    _poll_due(account, provider)
+
+    assert _calls(provider) == [(held, None), (held, "page-5"), (held, None)]
+    assert _walk(account)[:3] == ("page-5", held, 3)
+
+
+@pytest.mark.django_db
+def test_a_resumed_poll_that_fails_for_another_reason_resumes_from_the_same_page(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        APIError("backend error", status_code=503),
+        YouTubeMessageBatch([]),
+    )
+    for _ in range(3):
+        _poll_due(account, provider)
+
+    assert _calls(provider) == [(held, None), (held, "page-5"), (held, "page-5")]
+    assert _walk(account)[:3] == ("", None, 0)
+
+
+@pytest.mark.django_db
+def test_failed_polls_count_against_the_walk(workspace):
+    account, held = _caught_up_channel(workspace)
+    provider = _youtube_provider(
+        YouTubeMessageBatch([_comment("burst-newest", minutes_ago=1)], next_page_token="page-5"),
+        *(APIError("invalid page token", status_code=400) for _ in range(_YOUTUBE_ROUTINE_POLLS)),
+    )
+    for _ in range(_YOUTUBE_ROUTINE_POLLS):
+        _poll_due(account, provider)
+    assert _walk(account)[:3] == ("", None, 0)
+
+
+@pytest.mark.django_db
+def test_a_channel_catching_up_on_a_capped_poll_keeps_the_floor(workspace):
+    account = _youtube_account(workspace)
+    account.inbox_routine_cursor = "page-5"
+    account.inbox_routine_since = timezone.now() - timedelta(hours=6)
+    account.inbox_routine_polls = 1
+    account.save(update_fields=["inbox_routine_cursor", "inbox_routine_since", "inbox_routine_polls"])
+    # No comments: 12 hours between polls, but for the catch-up.
+    assert _sync_youtube(account, minutes_since_poll=35).get_messages.called
+
+
+@pytest.mark.django_db
+def test_the_first_comment_on_an_imported_channel_is_news_however_old(workspace):
+    account = _youtube_account(workspace)
+    account.inbox_last_deep_sweep_at = timezone.now() - timedelta(days=1)
+    account.save(update_fields=["inbox_last_deep_sweep_at"])
+    provider = _youtube_provider(YouTubeMessageBatch([_comment("first", minutes_ago=5 * 60)]))
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
+        _poll_due(account, provider)
+    notify_new.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_deep_sweeps_old_find_on_an_imported_channel_does_not_notify(workspace):
+    workspace.last_used_at = timezone.now()
+    workspace.save(update_fields=["last_used_at"])
+    account = _youtube_account(workspace)
+    account.inbox_last_deep_sweep_at = timezone.now() - timedelta(days=8)
+    account.save(update_fields=["inbox_last_deep_sweep_at"])
+    provider = _youtube_provider(YouTubeMessageBatch([_comment("late-reply", minutes_ago=3 * 24 * 60)]))
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
+        _poll_due(account, provider)
+    assert provider.get_messages.call_args.kwargs.get("deep") is True
+    notify_new.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_opening_the_inbox_polls_a_quiet_channel_now(workspace):
+    from apps.inbox.tasks import sync_workspace_inbox_now
+
+    account = _youtube_account(workspace)
+    account.inbox_last_polled_at = timezone.now() - timedelta(minutes=15)
+    account.inbox_last_deep_sweep_at = timezone.now() - timedelta(days=8)
+    account.save(update_fields=["inbox_last_polled_at", "inbox_last_deep_sweep_at"])
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.return_value = []
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk))
+    provider.get_messages.assert_called_once()
+    # Its poll stamps the clock the routine cycle waits on, so a walk that is
+    # due advances here: read more often than its interval, a channel would
+    # otherwise never sweep.
+    assert provider.get_messages.call_args.kwargs["deep"] is True
+
+
+@pytest.mark.django_db
+def test_opening_the_inbox_advances_one_history_walk_per_run(workspace):
+    from apps.inbox.tasks import sync_workspace_inbox_now
+
+    for n in range(2):
+        SocialAccount.objects.create(
+            workspace=workspace,
+            platform="youtube",
+            account_platform_id=f"yt-walk-{n}",
+            account_name=f"Walk {n}",
+            oauth_access_token="token",
+            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+            inbox_last_polled_at=timezone.now() - timedelta(minutes=15),
+            inbox_last_deep_sweep_at=timezone.now() - timedelta(days=8),
+        )
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.return_value = []
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk))
+    assert sorted(c.kwargs["deep"] for c in provider.get_messages.call_args_list) == [False, True]
+
+
+@pytest.mark.django_db
+def test_opening_the_inbox_again_within_ten_minutes_polls_nothing(workspace):
+    from apps.inbox.tasks import request_inbox_sync, sync_workspace_inbox_now
+
+    account = _youtube_account(workspace)
+    account.inbox_last_polled_at = timezone.now() - timedelta(minutes=5)
+    account.save(update_fields=["inbox_last_polled_at"])
+    provider = MagicMock()
+    provider.credentials = {}
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk))
+    provider.get_messages.assert_not_called()
+    with patch("apps.inbox.tasks.sync_workspace_inbox_now") as queued:
+        request_inbox_sync(workspace.pk)
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_opening_the_inbox_queues_one_sync_for_a_due_channel(workspace):
+    from apps.inbox.tasks import request_inbox_sync
+
+    _youtube_account(workspace)
+    with patch("apps.inbox.tasks.sync_workspace_inbox_now") as queued:
+        request_inbox_sync(workspace.pk)
+    queued.assert_called_once_with(str(workspace.pk), None, False, priority=10, remove_existing_tasks=True)
+
+
+@pytest.mark.django_db
+def test_an_api_read_syncs_only_the_channels_it_names(workspace):
+    from apps.inbox.tasks import request_inbox_sync, sync_workspace_inbox_now
+
+    named = _youtube_account(workspace)
+    SocialAccount.objects.create(
+        workspace=workspace,
+        platform="youtube",
+        account_platform_id="yt-other",
+        account_name="Other",
+        oauth_access_token="token",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+    )
+    with patch("apps.inbox.tasks.sync_workspace_inbox_now") as queued:
+        request_inbox_sync(workspace.pk, account_ids=[named.pk], respect_cap=True)
+    queued.assert_called_once_with(str(workspace.pk), [str(named.pk)], True, priority=10, remove_existing_tasks=True)
+
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.return_value = []
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk), [str(named.pk)], True)
+    provider.get_messages.assert_called_once()
+
+
+def _metered_provider(units):
+    provider = MagicMock()
+    provider.credentials = {"client_id": "fictional-client"}
+    provider.get_messages.return_value = []
+    provider.last_call_quota_units = units
+    return provider
+
+
+@pytest.mark.django_db
+def test_routine_polls_stop_at_the_daily_inbox_cap_and_resume_after_the_reset(workspace, settings):
+    from apps.common import quota
+    from providers.google_errors import next_google_quota_reset
+
+    settings.INBOX_YOUTUBE_DAILY_UNITS = 10
+    account = _youtube_account(workspace)
+    _with_comments(account, 500)
+    key = quota.credential_key({"client_id": "fictional-client"})
+
+    provider = _sync_youtube(account, minutes_since_poll=35, provider=_metered_provider(12))
+    provider.get_messages.assert_called_once()
+    assert quota.spent_today("youtube", key, "inbox") == 12
+
+    provider = _sync_youtube(account, minutes_since_poll=35, provider=_metered_provider(1))
+    provider.get_messages.assert_not_called()
+
+    # The next quota day starts at midnight Pacific with nothing booked.
+    tomorrow = next_google_quota_reset() + timedelta(minutes=1)
+    assert quota.spent_today("youtube", key, "inbox", now=tomorrow) == 0
+
+
+@pytest.mark.django_db
+def test_opening_the_inbox_is_not_held_by_the_daily_cap(workspace, settings):
+    from apps.common import quota
+    from apps.inbox.tasks import sync_workspace_inbox_now
+
+    settings.INBOX_YOUTUBE_DAILY_UNITS = 10
+    _youtube_account(workspace)
+    quota.book_spend("youtube", quota.credential_key({"client_id": "fictional-client"}), "inbox", 50)
+    provider = _metered_provider(3)
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk))
+    provider.get_messages.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_an_api_or_mcp_read_is_held_by_the_daily_cap(workspace, settings):
+    from apps.common import quota
+    from apps.inbox.tasks import sync_workspace_inbox_now
+
+    settings.INBOX_YOUTUBE_DAILY_UNITS = 10
+    _youtube_account(workspace)
+    quota.book_spend("youtube", quota.credential_key({"client_id": "fictional-client"}), "inbox", 50)
+    provider = _metered_provider(3)
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        sync_workspace_inbox_now.now(str(workspace.pk), None, True)
+    provider.get_messages.assert_not_called()
+
+
+def test_the_quota_day_turns_at_midnight_pacific():
+    from datetime import UTC, datetime
+
+    from apps.common.quota import google_quota_day
+
+    # 07:59 UTC on 17 Dec is 23:59 PST on 16 Dec; 08:00 is the next day.
+    assert str(google_quota_day(datetime(2026, 12, 17, 7, 59, tzinfo=UTC))) == "2026-12-16"
+    assert str(google_quota_day(datetime(2026, 12, 17, 8, 0, tzinfo=UTC))) == "2026-12-17"
+    # Summer time: the day turns at 07:00 UTC.
+    assert str(google_quota_day(datetime(2026, 7, 1, 6, 59, tzinfo=UTC))) == "2026-06-30"
+    assert str(google_quota_day(datetime(2026, 7, 1, 7, 0, tzinfo=UTC))) == "2026-07-01"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("minutes_ago", "polled"), [(10, False), (170, False), (190, True)])
+def test_linkedin_company_page_has_its_own_platform_floor(workspace, minutes_ago, polled):
+    """A Page poll costs up to 7 LinkedIn requests; the Development tier allows 100 per member a day."""
+    SocialAccount.objects.create(
+        workspace=workspace,
+        platform="linkedin_company",
+        account_platform_id="98765",
+        account_name="LinkedIn Page Floor Test",
+        oauth_access_token="li-token",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+        inbox_last_polled_at=timezone.now() - timedelta(minutes=minutes_ago),
+    )
+    provider = MagicMock()
+    provider.credentials = {}
+    provider.get_messages.return_value = []
+
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        InboxSyncEngine().sync_all()
+
+    assert provider.get_messages.called is polled
 
 
 @pytest.mark.django_db
@@ -1104,3 +1601,79 @@ def test_deep_sweep_resumes_and_uses_start_as_next_baseline(workspace):
     assert provider.get_messages.call_args_list[1].kwargs["page_token"] == "page-51"
     assert account.inbox_last_deep_sweep_at == sweep_started_at
     assert account.inbox_deep_sweep_cursor == ""
+
+
+def _linkedin_comment(comment_id, *, minutes_ago=0, text="Great post"):
+    return SimpleNamespace(
+        platform_message_id=comment_id,
+        sender_name="Customer",
+        sender_id="urn:li:person:customer",
+        text=text,
+        message_type=InboxMessage.MessageType.COMMENT,
+        timestamp=timezone.now() - timedelta(minutes=minutes_ago),
+        extra={"post_urn": "urn:li:share:555", "comment_urn": comment_id},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("platform", ["linkedin_personal", "linkedin_company"])
+def test_a_linkedin_comment_stored_under_its_numeric_id_is_rekeyed_not_duplicated(workspace, user, platform):
+    """Comments imported before the poll keyed on the comment URN keep their row.
+
+    Matching the URN alone would create a second, unread copy and leave the
+    replies, status and assignment on the old row.
+    """
+    account = SocialAccount.objects.create(
+        workspace=workspace,
+        platform=platform,
+        account_platform_id="98765",
+        account_name="LinkedIn Rekey Test",
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+    )
+    old = InboxMessage.objects.create(
+        workspace=workspace,
+        social_account=account,
+        platform_message_id="7400000000000000001",
+        sender_name="Customer",
+        body="Great post",
+        message_type=InboxMessage.MessageType.COMMENT,
+        received_at=timezone.now() - timedelta(days=2),
+        status=InboxMessage.Status.RESOLVED,
+        assigned_to=user,
+        extra={"post_urn": "urn:li:share:555", "comment_urn": "7400000000000000001"},
+    )
+    urn = "urn:li:comment:(urn:li:activity:999,7400000000000000001)"
+
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify_new:
+        InboxSyncEngine()._upsert_message(account, _linkedin_comment(urn, minutes_ago=2 * 24 * 60))
+
+    rows = InboxMessage.objects.filter(social_account=account)
+    assert list(rows.values_list("id", flat=True)) == [old.id]
+    old.refresh_from_db()
+    assert old.platform_message_id == urn
+    assert old.extra["comment_urn"] == urn
+    assert old.status == InboxMessage.Status.RESOLVED
+    assert old.assigned_to == user
+    notify_new.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_numeric_ids_are_only_rekeyed_for_linkedin(workspace, connected_account):
+    """Another platform's message whose id happens to be that number is not touched."""
+    InboxMessage.objects.create(
+        workspace=workspace,
+        social_account=connected_account,
+        platform_message_id="7400000000000000001",
+        sender_name="Sender",
+        body="hello",
+        message_type=InboxMessage.MessageType.COMMENT,
+        received_at=timezone.now(),
+    )
+
+    InboxSyncEngine()._upsert_message(
+        connected_account, _linkedin_comment("urn:li:comment:(urn:li:activity:9,7400000000000000001)")
+    )
+
+    assert sorted(
+        InboxMessage.objects.filter(social_account=connected_account).values_list("platform_message_id", flat=True)
+    ) == ["7400000000000000001", "urn:li:comment:(urn:li:activity:9,7400000000000000001)"]

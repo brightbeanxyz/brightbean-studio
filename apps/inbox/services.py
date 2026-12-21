@@ -16,12 +16,14 @@ from __future__ import annotations
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from providers import get_provider
 from providers.exceptions import MessagingError
 from providers.meta_messaging import META_DM_PLATFORMS
 
+from .conversations import dm_thread_queryset
 from .models import InboxMessage, InboxReply, InboxSLAConfig
 from .reply_policy import PROGRAMMATIC, recipient_id, reply_eligibility
 
@@ -114,16 +116,25 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
     return result.platform_message_id
 
 
-def _apply_post_send_side_effects(message: InboxMessage) -> None:
-    """Resolve or open the message after a reply goes out, per SLA config."""
+def _apply_post_send_side_effects(message: InboxMessage, *, sent_at=None) -> None:
+    """Resolve or open the message after a reply goes out, per SLA config.
+
+    A DM reply answers its conversation up to the moment it was sent, so the
+    status applies to every DM from the customer received by then, whichever
+    row the reply hangs on. Later messages stay as they are: nobody has
+    answered them yet.
+    """
+    rows = InboxMessage.objects.filter(pk=message.pk)
+    if message.message_type == InboxMessage.MessageType.DM:
+        rows = dm_thread_queryset(message).filter(Q(pk=message.pk) | Q(received_at__lte=sent_at or timezone.now()))
     sla_config = InboxSLAConfig.objects.filter(workspace=message.workspace, is_active=True).first()
     if sla_config and sla_config.auto_resolve_on_reply:
-        if message.status != InboxMessage.Status.RESOLVED:
-            message.status = InboxMessage.Status.RESOLVED
-            message.save(update_fields=["status"])
-    elif message.status == InboxMessage.Status.UNREAD:
-        message.status = InboxMessage.Status.OPEN
-        message.save(update_fields=["status"])
+        rows.exclude(status=InboxMessage.Status.RESOLVED).update(status=InboxMessage.Status.RESOLVED)
+        message.status = InboxMessage.Status.RESOLVED
+    else:
+        rows.filter(status=InboxMessage.Status.UNREAD).update(status=InboxMessage.Status.OPEN)
+        if message.status == InboxMessage.Status.UNREAD:
+            message.status = InboxMessage.Status.OPEN
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +242,7 @@ def send_reply_now(reply: InboxReply, *, actor=None, origin=PROGRAMMATIC) -> Inb
         raise failure
     # SLA bookkeeping must not roll back a reply already delivered externally.
     try:
-        _apply_post_send_side_effects(message)
+        _apply_post_send_side_effects(message, sent_at=reply.sent_at)
     except Exception:
         logger.exception("Inbox reply %s was sent, but updating the message status failed", reply.id)
     return reply

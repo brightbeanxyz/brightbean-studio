@@ -93,6 +93,7 @@ MIDDLEWARE = [
     "apps.accounts.middleware.TosAcceptanceMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
     "apps.members.middleware.RBACMiddleware",
+    "apps.workspaces.middleware.WorkspaceActivityMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "csp.middleware.CSPMiddleware",
@@ -644,7 +645,21 @@ PUBLISHER_MAX_CONCURRENT_PLATFORM_PUBLISHES = env.int("PUBLISHER_MAX_CONCURRENT_
 # sidesteps apps.common.background.register_recurring_task, which SKIPS an
 # already-registered task, so editing an interval constant would change nothing
 # on a deployment that has run before.)
-INBOX_PLATFORM_MIN_POLL_SECONDS = {"youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800)}
+#
+# A LinkedIn Company Page poll lists the Page's 5 latest posts and reads each
+# one's comments, plus one /rest probe that may 403 before the /v2 fallback:
+# at most 7 requests while no post has over 100 comments. LinkedIn's
+# Community Management Development tier allows 100 requests per member and 500
+# per app per day (reset at midnight UTC), and publishing, first comments,
+# replies and analytics draw on the same member's allowance. Every 3 hours is
+# 8 polls, at most 56 requests a day per Page, which leaves the member over
+# 40 for everything else and fits about 8 Pages in the app's 500. (Every 15
+# minutes would be 672.) LinkedIn does not publish Standard-tier limits; a
+# deployment on that tier can lower this through the env var.
+INBOX_PLATFORM_MIN_POLL_SECONDS = {
+    "youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SECONDS", default=1800),
+    "linkedin_company": env.int("INBOX_LINKEDIN_COMPANY_MIN_POLL_SECONDS", default=3 * 60 * 60),
+}
 
 # How often an account's entire comment history is walked. The routine poll
 # stops early to protect the budget, which means a reply to a thread older than
@@ -653,6 +668,40 @@ INBOX_PLATFORM_MIN_POLL_SECONDS = {"youtube": env.int("INBOX_YOUTUBE_MIN_POLL_SE
 # urgent — the alternative is paying that on every poll, which is the bug this
 # whole change exists to fix.
 INBOX_DEEP_SWEEP_SECONDS = env.int("INBOX_DEEP_SWEEP_SECONDS", default=7 * 24 * 60 * 60)
+
+# How often each YouTube channel's comments are polled, in seconds, by how many
+# comments it received in the last 30 days: the first row whose minimum the
+# count reaches. YouTube's Data API grants 10,000 units a day to the Google
+# project behind the OAuth client, shared by every channel of the deployment
+# and by publishing, analytics and compliance checks; polling every channel
+# every 30 minutes spent half of it, mostly on channels that never get a
+# comment. ``INBOX_PLATFORM_MIN_POLL_SECONDS["youtube"]`` stays the floor.
+# Opening the inbox polls the workspace's channels at once (no more often than
+# ``INBOX_OPEN_SYNC_MIN_SECONDS``), so a quiet channel's comment is never far
+# from the person reading it.
+INBOX_YOUTUBE_POLL_TIERS = (
+    (301, 30 * 60),
+    (31, 60 * 60),
+    (6, 3 * 60 * 60),
+    (1, 6 * 60 * 60),
+    (0, 12 * 60 * 60),
+)
+# A workspace nobody has used in the web app, the API or MCP for this many days.
+INBOX_WORKSPACE_UNUSED_DAYS = env.int("INBOX_WORKSPACE_UNUSED_DAYS", default=30)
+# Its channels are polled this often, and get no weekly deep sweep.
+INBOX_YOUTUBE_UNUSED_POLL_SECONDS = env.int("INBOX_YOUTUBE_UNUSED_POLL_SECONDS", default=24 * 60 * 60)
+# A channel that published through Studio recently is polled at least this
+# often, whatever its tier: a new video's first comments come fast. Every 3
+# hours, not hourly: channels on a daily schedule are always "recent", and
+# hourly polls of them cost more than every other tier together.
+INBOX_YOUTUBE_RECENT_PUBLISH_HOURS = env.int("INBOX_YOUTUBE_RECENT_PUBLISH_HOURS", default=48)
+INBOX_YOUTUBE_RECENT_PUBLISH_POLL_SECONDS = env.int("INBOX_YOUTUBE_RECENT_PUBLISH_POLL_SECONDS", default=3 * 60 * 60)
+# The shortest gap between two polls of a channel that opening the inbox starts.
+INBOX_OPEN_SYNC_MIN_SECONDS = env.int("INBOX_OPEN_SYNC_MIN_SECONDS", default=10 * 60)
+# The most Data API units routine inbox polls spend in one quota day (US/Pacific),
+# per OAuth client. Past it the routine polls wait for the reset; a poll that
+# opening the inbox starts still runs. 0 turns the cap off.
+INBOX_YOUTUBE_DAILY_UNITS = env.int("INBOX_YOUTUBE_DAILY_UNITS", default=3000)
 
 # Webhook verification
 FACEBOOK_WEBHOOK_VERIFY_TOKEN = env("FACEBOOK_WEBHOOK_VERIFY_TOKEN", default="")

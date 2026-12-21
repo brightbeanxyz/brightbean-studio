@@ -1,0 +1,2 @@
+{% load humanize %}
+<div data-chat-time class="pt-4 pb-1.5 first:pt-0 text-center text-[11px] text-stone-400" title="{{ at|date:'N j, Y g:i A' }}">{{ at|naturalday:"N j"|capfirst }}, {{ at|time:"g:i A" }}</div>
