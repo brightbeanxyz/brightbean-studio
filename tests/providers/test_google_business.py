@@ -28,7 +28,7 @@ PERSONAL = "accounts/111"
 GROUP = "accounts/222"
 LOCATION = {
     "name": "locations/456",
-    "title": "DROIX",
+    "title": "Acme Robotics",
     "storefrontAddress": {"addressLines": ["1 High Street", "London"]},
     "phoneNumbers": {"primaryPhone": "+44 20 0000 0000"},
 }
@@ -94,7 +94,7 @@ class TestGetProfile:
         profile = _provider().get_profile(TOKEN)
 
         assert profile.platform_id == "locations/456"
-        assert profile.name == "DROIX"
+        assert profile.name == "Acme Robotics"
         assert profile.extra["address"] == "1 High Street, London"
         assert profile.extra["phone"] == "+44 20 0000 0000"
         listing = next(r for r in google.requests if r.url.path.endswith("/locations"))
