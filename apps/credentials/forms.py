@@ -16,6 +16,7 @@ _KEY_HINTS = {
     "google_business": "client_id, client_secret (optional: account_id, location_id)",
     "linkedin_personal": "client_id, client_secret (optional: _oauth_mode = oidc | community_management)",
     "linkedin_company": "client_id, client_secret",
+    "reddit": "composio_api_key (optional: composio_auth_config_id)",
 }
 
 CREDENTIALS_HELP = mark_safe(

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block page_title %}Connect Reddit{% endblock %}
+{% block content %}
+<div class="max-w-lg">
+    <!-- Header -->
+    <div class="mb-8">
+        <a href="{% url 'social_accounts:connect' workspace_id=workspace_id %}" class="inline-flex items-center gap-1.5 text-sm text-stone-500 hover:text-stone-700 transition-colors mb-4">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            Back
+        </a>
+        <div class="flex items-center gap-3 mb-2">
+            <div class="w-10 h-10 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center">
+                {% include "social_accounts/partials/_platform_icon.html" with platform="reddit" size="6" %}
+            </div>
+            <h2 class="text-xl font-semibold text-stone-900">Connect Reddit</h2>
+        </div>
+        <p class="text-sm text-stone-500">Approve access with the Reddit account you want to post as, then choose which subreddits to post to.</p>
+    </div>
+
+    <form method="post" action="{% url 'social_accounts:connect_reddit' workspace_id=workspace_id %}" class="space-y-5">
+        {% csrf_token %}
+
+        <ol class="space-y-3 text-sm text-stone-700">
+            <li class="flex gap-3"><span class="flex-shrink-0 w-6 h-6 rounded-full bg-stone-100 text-stone-600 text-xs font-semibold flex items-center justify-center">1</span><span>Log in to Reddit in this browser as the account your posts should come from.</span></li>
+            <li class="flex gap-3"><span class="flex-shrink-0 w-6 h-6 rounded-full bg-stone-100 text-stone-600 text-xs font-semibold flex items-center justify-center">2</span><span>Reddit asks you to allow <strong>Composio</strong>. That is expected: see below.</span></li>
+            <li class="flex gap-3"><span class="flex-shrink-0 w-6 h-6 rounded-full bg-stone-100 text-stone-600 text-xs font-semibold flex items-center justify-center">3</span><span>Back here, pick the subreddits to connect.</span></li>
+        </ol>
+
+        <div class="p-3.5 bg-stone-50 rounded-xl border border-stone-100">
+            <div class="flex gap-2.5">
+                <svg class="w-4 h-4 text-stone-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <p class="text-xs text-stone-600">Reddit no longer gives out API access to new apps, so this connection goes through Composio, a service with an approved Reddit app. Composio holds the Reddit login; posts and replies still appear under your own Reddit username. You can remove its access at any time in Reddit under Settings &rarr; Apps.</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-3 pt-2">
+            <button type="submit" class="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-orange-500 rounded-full shadow-[0_4px_14px_rgba(249,115,22,0.28)] hover:bg-orange-600 transition-all duration-200 cursor-pointer">
+                Continue to Reddit
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+            </button>
+            <a href="{% url 'social_accounts:connect' workspace_id=workspace_id %}" class="px-4 py-2.5 text-sm font-semibold text-stone-600 hover:text-stone-800 transition-colors">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

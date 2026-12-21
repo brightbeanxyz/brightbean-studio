@@ -11,7 +11,8 @@ from apps.common.managers import OrgScopedManager
 # ``client_key`` (not ``client_id``); Meta and Pinterest accept ``app_id`` /
 # ``app_secret`` as aliases for ``client_id`` / ``client_secret``. Platforms
 # with no entry (bluesky, mastodon) use session / per-instance auth and need no
-# app-level credentials.
+# app-level credentials. Reddit has no app of its own: it is reached through
+# Composio, so what it needs is a Composio project API key.
 REQUIRED_CREDENTIAL_KEYS = {
     "facebook": (("client_id", "app_id"), ("client_secret", "app_secret")),
     "instagram": (("client_id", "app_id"), ("client_secret", "app_secret")),
@@ -23,6 +24,7 @@ REQUIRED_CREDENTIAL_KEYS = {
     "google_business": (("client_id",), ("client_secret",)),
     "linkedin_personal": (("client_id",), ("client_secret",)),
     "linkedin_company": (("client_id",), ("client_secret",)),
+    "reddit": (("composio_api_key",),),
 }
 
 
@@ -54,6 +56,7 @@ class PlatformCredential(models.Model):
         GOOGLE_BUSINESS = "google_business", "Google Business Profile"
         MASTODON = "mastodon", "Mastodon"
         DEVTO = "devto", "DEV.to"
+        REDDIT = "reddit", "Reddit"
 
     class TestResult(models.TextChoices):
         SUCCESS = "success", "Success"

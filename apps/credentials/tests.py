@@ -25,6 +25,14 @@ def test_derive_tiktok_requires_client_key():
     assert derive_is_configured("tiktok", {"client_id": "k", "client_secret": "s"}) is False
 
 
+def test_derive_reddit_needs_only_a_composio_key():
+    # Reddit has no app of its own; the auth config id is optional.
+    assert derive_is_configured("reddit", {"composio_api_key": "ak_x"}) is True
+    assert derive_is_configured("reddit", {"composio_api_key": "ak_x", "composio_auth_config_id": ""}) is True
+    assert derive_is_configured("reddit", {"composio_api_key": " ", "composio_auth_config_id": "ac_x"}) is False
+    assert derive_is_configured("reddit", {}) is False
+
+
 def test_derive_meta_accepts_app_id_aliases():
     assert derive_is_configured("facebook", {"app_id": "a", "app_secret": "b"}) is True
     assert derive_is_configured("facebook", {"client_id": "a", "client_secret": "b"}) is True

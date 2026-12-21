@@ -402,6 +402,68 @@ class FacebookVideoSettingsTests(AccountScopeTestsBase):
         self.assertNotIn("post_type", self.facebook_pp.platform_extra)
 
 
+class RedditSettingsTests(AccountScopeTestsBase):
+    def setUp(self):
+        super().setUp()
+        self.reddit = SocialAccount.objects.create(
+            workspace=self.workspace,
+            platform="reddit",
+            account_platform_id="t5_aaa111",
+            account_name="Acme",
+            account_handle="r/Acme",
+            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+        )
+        self.reddit_pp = PlatformPost.objects.create(
+            post=self.post,
+            social_account=self.reddit,
+            status=PlatformPost.Status.DRAFT,
+        )
+
+    def _reddit_payload(self, panel=True, **fields):
+        account_id = str(self.reddit.id)
+        data = {f"reddit_{key}_{account_id}": value for key, value in fields.items()}
+        if panel:
+            data[f"reddit_panel_{account_id}"] = "1"
+        return self._payload(selected_accounts=account_id, account_scope=account_id, **data)
+
+    def test_reddit_settings_round_trip_into_platform_extra(self):
+        response = self.client.post(
+            self.save_url,
+            data=self._reddit_payload(
+                link_url=" https://example.com/blog ",
+                flair_text="News",
+                flair_id="",
+                sticky="true",
+                nsfw="true",
+            ),
+        )
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.reddit_pp.refresh_from_db()
+        self.assertEqual(
+            self.reddit_pp.platform_extra,
+            {
+                # The engine lifts this key onto PublishContent.link_url.
+                "link_url": "https://example.com/blog",
+                "reddit_flair_text": "News",
+                "reddit_flair_id": None,
+                "reddit_sticky": True,
+                "reddit_spoiler": False,
+                "reddit_nsfw": True,
+            },
+        )
+
+    def test_extras_untouched_when_panel_absent_from_post(self):
+        self.reddit_pp.platform_extra = {"reddit_sticky": True, "link_url": "https://example.com"}
+        self.reddit_pp.save(update_fields=["platform_extra"])
+
+        response = self.client.post(self.save_url, data=self._reddit_payload(panel=False))
+
+        self.assertIn(response.status_code, (200, 204, 302))
+        self.reddit_pp.refresh_from_db()
+        self.assertEqual(self.reddit_pp.platform_extra, {"reddit_sticky": True, "link_url": "https://example.com"})
+
+
 class PinterestBoardSelectionTests(AccountScopeTestsBase):
     def setUp(self):
         super().setUp()
