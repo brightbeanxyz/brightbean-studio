@@ -33,6 +33,11 @@ class Workspace(models.Model):
         default=ApprovalWorkflowMode.NONE,
     )
     is_archived = models.BooleanField(default=False)
+    # When a person last used this workspace in the web app, to within
+    # ``apps.workspaces.activity.TOUCH_INTERVAL``. API and MCP use is recorded
+    # in ``ApiKeyUsageHourly`` instead. Read by the inbox to poll the comments
+    # of a workspace nobody looks at less often (``apps.inbox.youtube_cadence``).
+    last_used_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

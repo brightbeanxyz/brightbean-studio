@@ -184,15 +184,34 @@ def _check_social_account_health(account_id: str):
 
 @background(schedule=0)
 def schedule_all_health_checks():
-    """Enqueue individual health checks for all active accounts."""
-    from .models import SocialAccount
+    """Enqueue individual health checks for all active accounts.
 
-    accounts = SocialAccount.objects.filter(
-        connection_status__in=[
-            SocialAccount.ConnectionStatus.CONNECTED,
-            SocialAccount.ConnectionStatus.TOKEN_EXPIRING,
-        ]
-    ).values_list("id", flat=True)
+    A YouTube channel verified within ``HEALTH_CHECK_SKIP_HOURS`` is left out:
+    the daily compliance check already covers it, and each YouTube check spends
+    Data API units every channel of the deployment shares. An on-demand check
+    (after an error, say) still runs; only this six-hourly round skips it.
+    """
+    from datetime import timedelta
+
+    from django.db.models import Q
+
+    from .models import SocialAccount
+    from .youtube_compliance import HEALTH_CHECK_SKIP_HOURS
+
+    recently_verified = Q(
+        platform="youtube",
+        youtube_authorization_checked_at__gt=timezone.now() - timedelta(hours=HEALTH_CHECK_SKIP_HOURS),
+    )
+    accounts = (
+        SocialAccount.objects.filter(
+            connection_status__in=[
+                SocialAccount.ConnectionStatus.CONNECTED,
+                SocialAccount.ConnectionStatus.TOKEN_EXPIRING,
+            ]
+        )
+        .exclude(recently_verified)
+        .values_list("id", flat=True)
+    )
 
     count = 0
     for account_id in accounts:

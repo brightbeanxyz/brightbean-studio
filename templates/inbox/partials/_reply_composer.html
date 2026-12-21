@@ -5,11 +5,14 @@
 
     <!-- Pending draft replies (agent-created or saved for later) -->
     {% if draft_replies %}
-    <div class="space-y-2 mb-3">
-        <p class="text-[10px] font-semibold uppercase tracking-wide text-stone-400">Pending replies</p>
-        {% for draft in draft_replies %}
-        {% include "inbox/partials/_draft_reply_item.html" with draft=draft %}
-        {% endfor %}
+    <div class="mb-3">
+        <p class="mb-2 text-[10px] font-semibold uppercase tracking-wide text-stone-400">Pending replies</p>
+        <!-- Bounded, so many drafts never push the reply and note forms out of the panel -->
+        <div class="space-y-2 max-h-[30vh] overflow-y-auto">
+            {% for draft in draft_replies %}
+            {% include "inbox/partials/_draft_reply_item.html" with draft=draft %}
+            {% endfor %}
+        </div>
     </div>
     {% endif %}
 

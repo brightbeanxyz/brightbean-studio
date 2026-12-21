@@ -209,3 +209,52 @@ def trip_from_exception(
     until = getattr(exc, "resets_at", None) or (timezone.now() + fallback_backoff)
     scope = getattr(exc, "quota_scope", "") or (default_scope if default_scope is not None else read_scope(platform))
     trip_quota_block(platform, key, scope, until=until, reason=str(exc), cache=cache)
+
+
+# --- Daily spend per consumer ------------------------------------------------
+#
+# The breaker above only knows a budget is gone once the platform says so. On
+# YouTube that is too late: the inbox, thumbnails, analytics and compliance
+# checks of every channel draw on one daily pool, and a pool the inbox emptied
+# by morning fails all of them until midnight Pacific. Booking what a consumer
+# spends lets it stop at its own share first.
+
+
+def google_quota_day(now: datetime | None = None):
+    """The quota day ``now`` falls in, as the US/Pacific date Google resets on.
+
+    Derived from ``next_google_quota_reset`` so the boundary is the one the
+    breaker already uses. The reset is at 07:00 or 08:00 UTC; twelve hours
+    before it is always on the Pacific date of the day it ends, so no zone
+    database is needed here.
+    """
+    from providers.google_errors import next_google_quota_reset
+
+    return (next_google_quota_reset(now) - timedelta(hours=12)).date()
+
+
+def book_spend(platform: str, key: str, consumer: str, units: int, *, now: datetime | None = None) -> None:
+    """Add ``units`` to this consumer's spend for the current quota day."""
+    if units <= 0:
+        return
+    from django.db.models import F
+
+    from apps.analytics.models import ProviderQuotaSpend
+
+    day = google_quota_day(now)
+    row, _ = ProviderQuotaSpend.objects.get_or_create(platform=platform, credential_key=key, consumer=consumer, day=day)
+    ProviderQuotaSpend.objects.filter(pk=row.pk).update(units=F("units") + units)
+
+
+def spent_today(platform: str, key: str, consumer: str, *, now: datetime | None = None) -> int:
+    """What this consumer has booked for the current quota day."""
+    from apps.analytics.models import ProviderQuotaSpend
+
+    return (
+        ProviderQuotaSpend.objects.filter(
+            platform=platform, credential_key=key, consumer=consumer, day=google_quota_day(now)
+        )
+        .values_list("units", flat=True)
+        .first()
+        or 0
+    )

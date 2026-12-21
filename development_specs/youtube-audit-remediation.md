@@ -90,10 +90,10 @@ retrieval timestamps are distinct from publication time and polling attempts.
 
 | Data / trigger | Implemented schedule or action |
 |---|---|
-| Authorization and copied channel profile | Daily compliance check in every status; existing six-hour health checks also use the same verifier |
-| Copied profile/comment refresh | Successful retrieval timestamps; comments due by day 25, profiles refreshed on each successful check |
+| Authorization and copied channel profile | Daily compliance check in every status. Authorization is proved on every check: by a token refresh (Google answers a revoked grant with `invalid_grant`; not metered against the Data API) or, at most every 7 days, by `channels.list`, which also refreshes the profile and confirms the grant still reaches the channel. The six-hour health check uses the same verifier but skips a channel verified in the last 24 hours |
+| Copied profile/comment refresh | Successful retrieval timestamps; comments due by day 25, profiles refreshed every 7 days |
 | Copies still unrefreshed | Delete by day 29; legacy comment `created_at` and profile `connected_at` represent known first retrieval, never publication or a failed poll |
-| Retained videos and lifetime statistics | Verify all retained IDs, including old videos and comment-only IDs, independently of the 90-day analytics cadence cutoff |
+| Retained videos and lifetime statistics | Verify every retained video ID once its last confirmation is 20 days old (any successful `videos.list` read counts, including the analytics sync's), independently of the 90-day analytics cadence cutoff. A video known only from a comment is part of that comment's copy and is verified by the comment's own refresh by day 25 |
 | Deleted video/comment | Remove local copies after confirmed successful existence/retrieval check |
 | Historical authorized statistics | Retain 180 days; retain a latest lifetime statistic only while grant and video existence are verified |
 | Raw API response/error caches | Clear expired response payloads; remove unused copied upload metadata; YouTube publish logs/error notification copies expire by day 29 |

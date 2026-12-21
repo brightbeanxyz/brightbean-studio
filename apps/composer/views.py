@@ -37,6 +37,7 @@ from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 from providers import is_video_only, requires_media
+from providers.instagram_publish import clean_collaborators, collaborators_error
 from providers.tiktok import VALID_PRIVACY_LEVELS as TIKTOK_PRIVACY_LEVELS
 
 from .forms import ContentCategoryForm, PostForm
@@ -52,11 +53,14 @@ from .models import (
     PostTemplate,
     PostVersion,
     Tag,
+    normalize_media_ids,
+    resolve_media_assets,
 )
 from .services import (
     _require_approval_gate_passes,
     media_blocker,
     media_change_blocker,
+    platform_post_media_types,
     post_media_types,
     publish_blocker,
     require_publishable,
@@ -237,6 +241,50 @@ def _readonly_rejection(request, post):
     )
 
 
+def _posted_media_override(request, account_id, workspace):
+    """The media the composer submitted for one account's own use, as assets.
+
+    ``None`` when the form had no media panel for the account (a save from
+    somewhere other than the composer), so whatever is stored must be left
+    alone. Otherwise the assets in order; an empty list means the account uses
+    the post's media.
+    """
+    if f"override_media_panel_{account_id}" not in request.POST:
+        return None
+    ids = normalize_media_ids(request.POST.get(f"override_media_{account_id}", ""))
+    return resolve_media_assets(ids, workspace)
+
+
+# Instagram crops feed images to between 4:5 (portrait) and 1.91:1 (landscape),
+# so the preview shows an image at its own ratio, clamped to that range.
+_IG_FEED_MIN_RATIO = 4 / 5
+_IG_FEED_MAX_RATIO = 1.91
+
+
+def _preview_media_item(asset):
+    """What the preview panel (and the composer's media state) needs for one asset."""
+    item = {
+        "id": str(asset.id),
+        "url": asset.file.url if asset.file else "",
+        # A video's own file can't stand in for its thumbnail in an <img>:
+        # leave it blank so the composer draws a <video> frame instead.
+        "thumb_url": asset.thumbnail.url
+        if asset.thumbnail
+        else ("" if asset.is_video or not asset.file else asset.file.url),
+        "is_video": asset.is_video,
+        "media_type": asset.media_type,
+        "filename": asset.filename,
+        "width": asset.width or 0,
+        "height": asset.height or 0,
+        "duration": asset.duration or 0,
+        "ig_aspect": "",
+    }
+    if not asset.is_video and asset.width and asset.height:
+        ratio = min(max(asset.width / asset.height, _IG_FEED_MIN_RATIO), _IG_FEED_MAX_RATIO)
+        item["ig_aspect"] = f"{ratio:.4f}"
+    return item
+
+
 def _sync_platform_posts(request, post, workspace, initial_status=None):
     """Sync platform post selections from form data.
 
@@ -267,6 +315,15 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
         pp.platform_specific_caption = override_caption if override_caption else None
         pp.platform_specific_first_comment = override_comment if override_comment else None
 
+        # This account's own media (e.g. a 4:5 image for Instagram while
+        # Facebook keeps the post's 1:1). Stored only as ids the workspace may
+        # use; an empty choice clears it so the account uses the post's media.
+        # A published or publishing row keeps the media it actually sent, so
+        # reopening or cloning the post shows that rather than a later edit.
+        override_assets = _posted_media_override(request, acc_id, workspace)
+        if override_assets is not None and pp.status not in PlatformPost.PROTECTED_STATUSES:
+            pp.platform_specific_media = [str(asset.id) for asset in override_assets] or None
+
         # Per-platform extras
         if account.platform == "facebook" and f"facebook_panel_{acc_id}" in request.POST:
             # Gated on the panel's hidden marker, which the composer renders for
@@ -280,7 +337,10 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
             # that sends a text or image post to Facebook's Reel endpoint.
             extra = {**(pp.platform_extra or {})}
             facebook_post_type = request.POST.get(f"facebook_post_type_{acc_id}", "").strip()
-            media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
+            if pp.has_media_override:
+                media_types = [asset.media_type for asset in pp.effective_media_assets()[:2]]
+            else:
+                media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
             has_exactly_one_video = media_types == ["video"]
             if facebook_post_type == "reel" and has_exactly_one_video:
                 extra["post_type"] = "reel"
@@ -371,7 +431,108 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                 "reddit_nsfw": request.POST.get(f"reddit_nsfw_{acc_id}") == "true",
             }
 
+        elif account.platform in ("instagram", "instagram_login"):
+            _apply_instagram_settings(request, post, pp)
+
         pp.save()
+
+
+def _apply_instagram_settings(request, post, pp):
+    """Copy the composer's Instagram controls for ``pp`` into its platform_extra.
+
+    Shared by the save and the autosave, so an autosave stores exactly what a
+    save would. Leaves saving ``pp`` to the caller.
+
+    Gated on the panel's hidden marker, like Facebook's: only a form that
+    rendered these controls may change what they control, so a non-composer
+    save never wipes the Story choice, the disclosure, the cover or the
+    collaborators.
+    """
+    acc_id = pp.social_account_id
+    if f"instagram_panel_{acc_id}" not in request.POST:
+        return
+    extra = {**(pp.platform_extra or {})}
+    # Meta requires the AI disclosure for realistic AI-made video or
+    # audio. Store it only when on: off is Instagram's default.
+    if request.POST.get(f"instagram_is_ai_generated_{acc_id}") == "true":
+        extra["is_ai_generated"] = True
+    else:
+        extra.pop("is_ai_generated", None)
+    # The cover only means something for a lone video (a Reel). It is
+    # cleared otherwise, so swapping the video can't leave a stale
+    # offset pointing into a different clip. Parsed with int() for the
+    # same reason as TikTok's: isdigit() accepts digits int() rejects.
+    # Judged on what this account publishes: its own media when it has
+    # some (like Facebook's Reel choice), else the post's.
+    if pp.has_media_override:
+        media_types = [asset.media_type for asset in pp.effective_media_assets()[:2]]
+    else:
+        media_types = list(post.media_attachments.values_list("media_asset__media_type", flat=True)[:2])
+    # Story: same contract as the Facebook Reel selector. Recorded only
+    # while exactly one image or video is attached; otherwise (feed, or a
+    # stale choice after the media changed) a Story hint is cleared, so
+    # the post resolves from its media as a feed post, Reel or carousel.
+    # The composer only offers Story, so it leaves any other hint (a
+    # "reel" set through the API) alone.
+    instagram_post_type = request.POST.get(f"instagram_post_type_{acc_id}", "").strip()
+    has_exactly_one_visual = len(media_types) == 1 and media_types[0] in ("image", "video")
+    if instagram_post_type == "story" and has_exactly_one_visual:
+        extra["post_type"] = "story"
+    elif extra.get("post_type") == "story":
+        extra.pop("post_type")
+    cover_ms = request.POST.get(f"instagram_video_cover_timestamp_ms_{acc_id}", "").strip()
+    try:
+        cover_ms_val = int(cover_ms) if cover_ms else -1
+    except ValueError:
+        cover_ms_val = -1
+    if media_types == ["video"] and cover_ms_val >= 0:
+        extra["video_cover_timestamp_ms"] = cover_ms_val
+    else:
+        extra.pop("video_cover_timestamp_ms", None)
+    # save_post has already refused a list Instagram would reject (see
+    # _validate_instagram_collaborators); the check here keeps such a list
+    # from ever being stored, which is all the autosave gets.
+    collaborators = clean_collaborators(request.POST.get(f"instagram_collaborators_{acc_id}", ""))
+    if not collaborators:
+        extra.pop("collaborators", None)
+    elif collaborators_error(collaborators) is None:
+        extra["collaborators"] = collaborators
+    pp.platform_extra = extra
+
+
+def _validate_instagram_collaborators(request, workspace):
+    """Refuse collaborators Instagram would reject, before anything is saved.
+
+    Meta fails the whole container for more than three collaborators or a name
+    it cannot use, so letting them through would only move the error to
+    publish time, possibly hours later and unattended.
+
+    ``instagram_collaborators_pending_<id>`` is text the chip field could not
+    turn into a chip (a malformed name, or one over the limit). It is never
+    stored, but a save with it is refused, so the post doesn't go ahead without
+    a collaborator the author typed. Only the full save checks it: the
+    autosave stores the accepted chips and ignores it.
+    """
+    selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
+    if not selected_ids:
+        return None
+    accounts = SocialAccount.objects.filter(
+        id__in=selected_ids, workspace=workspace, platform__in=("instagram", "instagram_login")
+    )
+    for account in accounts:
+        if f"instagram_panel_{account.id}" not in request.POST:
+            continue
+        names = clean_collaborators(request.POST.get(f"instagram_collaborators_{account.id}", ""))
+        pending = request.POST.get(f"instagram_collaborators_pending_{account.id}", "").strip()
+        error = collaborators_error(names + clean_collaborators(pending))
+        if pending and not error:
+            error = f"Add or remove the collaborator still being typed: {pending}."
+        if error:
+            return JsonResponse(
+                {"errors": {"instagram_collaborators": f"{error} ({account.account_name})"}},
+                status=400,
+            )
+    return None
 
 
 def _validate_pinterest_board_selection(request, post, workspace):
@@ -483,8 +644,24 @@ def _validate_required_media(request, post, workspace, action):
     # Skip the media lookup when no selected platform cares about it.
     if not any(requires_media(account.platform) for account in accounts):
         return None
-    media_types = _composer_media_types(request, post, workspace)
-    blocked = [account for account in accounts if media_blocker(account, media_types=media_types)]
+    post_types = None
+    blocked = []
+    for account in accounts:
+        # An account with its own media is judged on that, not the post's.
+        override_assets = _posted_media_override(request, account.id, workspace)
+        if override_assets:
+            media_types = usable_media_types(override_assets)
+        elif override_assets is None and not post._state.adding:
+            stored = post.platform_posts.filter(social_account=account).first()
+            media_types = platform_post_media_types(stored) if stored and stored.has_media_override else None
+        else:
+            media_types = None
+        if media_types is None:
+            if post_types is None:
+                post_types = _composer_media_types(request, post, workspace)
+            media_types = post_types
+        if media_blocker(account, media_types=media_types):
+            blocked.append(account)
     if not blocked:
         return None
 
@@ -504,6 +681,43 @@ def _validate_required_media(request, post, workspace, action):
     which = "that account" if len(blocked) == 1 else "those accounts"
     sentences.append(f"Add {wanted} to this post, or deselect {which}.")
     return JsonResponse({"errors": {"media": " ".join(sentences)}}, status=400)
+
+
+def _scheduled_override_blocker(request, post, workspace):
+    """A 400 when a submitted media change would strand an already-scheduled channel.
+
+    Saving a draft skips ``_validate_required_media``, but it still writes each
+    channel's own media. Removing a scheduled TikTok row's only video that way
+    would leave it queued to fail, so a changed override on a ``scheduled`` row
+    is held to what the platform needs, as ``media_change_blocker`` holds a
+    change to the post's own media.
+    """
+    if post._state.adding:
+        return None
+    selected = {str(uuid.UUID(a)) for a in _parse_selected_account_ids(request.POST.get("selected_accounts", ""))}
+    children = post.platform_posts.filter(status=PlatformPost.Status.SCHEDULED).select_related("social_account")
+    post_types = None
+    for child in children:
+        if str(child.social_account_id) not in selected:
+            continue
+        override_assets = _posted_media_override(request, child.social_account_id, workspace)
+        if override_assets is None or [str(a.id) for a in override_assets] == child.media_override_ids:
+            continue
+        if override_assets:
+            media_types = usable_media_types(override_assets)
+        else:
+            if post_types is None:
+                post_types = post_media_types(post)
+            media_types = post_types
+        if media_blocker(child.social_account, media_types=media_types):
+            platform = child.social_account.get_platform_display()
+            need = "a video" if is_video_only(child.social_account.platform) else "an image or a video"
+            message = (
+                f"This post is scheduled to {platform}, which needs {need}. "
+                f"Keep one in its media, or unschedule it for {platform} first."
+            )
+            return JsonResponse({"errors": {"media": message}}, status=400)
+    return None
 
 
 def _save_version(post, user):
@@ -526,6 +740,7 @@ def _save_version(post, user):
                 "title_override": pp.platform_specific_title,
                 "caption_override": pp.platform_specific_caption,
                 "first_comment_override": pp.platform_specific_first_comment,
+                "media_override": pp.media_override_ids,
                 "platform_extra": authored_youtube_settings(pp.platform_extra)
                 if pp.social_account.platform == "youtube"
                 else pp.platform_extra or {},
@@ -835,25 +1050,30 @@ def compose(request, workspace_id, post_id=None):
     ]
 
     # Build media_items for the initial preview render
-    media_items = []
-    for att in media_attachments:
-        asset = att.media_asset
-        media_items.append(
-            {
-                "url": asset.file.url if asset.file else "",
-                "is_video": asset.is_video,
-                "filename": asset.filename,
-            }
-        )
+    media_items = [_preview_media_item(att.media_asset) for att in media_attachments]
     if not media_items:
-        for asset in pending_assets:
-            media_items.append(
-                {
-                    "url": asset.file.url if asset.file else "",
-                    "is_video": asset.is_video,
-                    "filename": asset.filename,
-                }
-            )
+        media_items = [_preview_media_item(asset) for asset in pending_assets]
+
+    # Saved per-account overrides, so reopening a post shows them (and a save
+    # keeps them) instead of an empty "Customize" panel that clears them.
+    platform_overrides = {}
+    override_asset_ids = list(dict.fromkeys(aid for pp in platform_post_list for aid in pp.media_override_ids))
+    override_assets_by_id = (
+        {str(a.id): a for a in resolve_media_assets(override_asset_ids, workspace)} if override_asset_ids else {}
+    )
+    for pp in platform_post_list:
+        override_media = [
+            _preview_media_item(override_assets_by_id[aid])
+            for aid in pp.media_override_ids
+            if aid in override_assets_by_id
+        ]
+        if pp.platform_specific_title is None and pp.platform_specific_caption is None and not override_media:
+            continue
+        platform_overrides[str(pp.social_account_id)] = {
+            "title": pp.platform_specific_title or "",
+            "caption": pp.platform_specific_caption or "",
+            "media": override_media,
+        }
 
     # Resolve thumbnail/cover image URLs for per-account assets already saved
     thumb_ids = [
@@ -887,6 +1107,7 @@ def compose(request, workspace_id, post_id=None):
         "social_accounts": social_accounts,
         "selected_account_ids": [str(aid) for aid in selected_account_ids],
         "platform_extras": platform_extras,
+        "platform_overrides": platform_overrides,
         "media_attachments": media_attachments,
         "media_items": media_items,
         "char_limits": char_limits,
@@ -964,9 +1185,54 @@ def _transition_post_children(post, target, *, allow_via_draft=True, only=None):
     return moved, skipped
 
 
+# Instagram settings that change what goes out as much as the caption does: a
+# feed post turned Story, an invited co-author, the AI label, the Reel cover.
+_INSTAGRAM_REVIEWED_SETTINGS = ("post_type", "collaborators", "is_ai_generated", "video_cover_timestamp_ms")
+
+
 def _base_content_snapshot(post):
-    """Reviewable base content used to detect edits to an approved post."""
-    return (post.title, post.caption, post.first_comment, tuple(post.tags or []))
+    """Reviewable content used to detect edits to an approved post.
+
+    The shared text and each platform's own media (published in place of the
+    post's attachments, which already send the post back for review when they
+    change), plus each Instagram row's reviewed settings keyed by row.
+    Compare snapshots with ``_reviewable_content_changed``, not ``!=``.
+    """
+    own_media = (
+        sorted(
+            (str(pp.social_account_id), tuple(pp.media_override_ids))
+            for pp in post.platform_posts.exclude(platform_specific_media=None).only(
+                "social_account_id", "platform_specific_media"
+            )
+            if pp.media_override_ids
+        )
+        if post.pk
+        else []
+    )
+    instagram = {
+        pp_id: tuple((key, (extra or {}).get(key)) for key in _INSTAGRAM_REVIEWED_SETTINGS)
+        for pp_id, extra in post.platform_posts.filter(
+            social_account__platform__in=("instagram", "instagram_login")
+        ).values_list("id", "platform_extra")
+    }
+    text = (post.title, post.caption, post.first_comment, tuple(post.tags or []), tuple(own_media))
+    return text, instagram
+
+
+def _reviewable_content_changed(post, orig):
+    """Whether ``post`` no longer matches the ``_base_content_snapshot`` ``orig``.
+
+    Instagram settings count only on rows that existed when ``orig`` was taken:
+    adding or removing a channel is not an edit to what was approved, as it
+    isn't for the text either.
+    """
+    if orig is None:
+        return False
+    orig_text, orig_instagram = orig
+    text, instagram = _base_content_snapshot(post)
+    if text != orig_text:
+        return True
+    return any(pp_id in instagram and instagram[pp_id] != settings for pp_id, settings in orig_instagram.items())
 
 
 def _revert_approved_to_review(post):
@@ -984,6 +1250,28 @@ def _revert_approved_to_review(post):
             pp.save(update_fields=[*PlatformPost.TRANSITION_FIELDS, "updated_at"])
             reverted.append(pp)
     return reverted
+
+
+def _revert_if_content_changed(post, orig_content):
+    """Send approved children back for review when this save changed reviewable content.
+
+    ``orig_content`` is the ``_base_content_snapshot`` taken before the save
+    (``None`` for a new post). Returns the reverted children, so a publish
+    action in the same save can leave them out instead of scheduling the
+    just-edited, no-longer-approved content.
+    """
+    if not _reviewable_content_changed(post, orig_content):
+        return []
+    return _revert_approved_to_review(post)
+
+
+def _without_reverted(post, only, reverted):
+    """``only`` (``None`` = every child) minus the children in ``reverted``."""
+    if not reverted:
+        return only
+    reverted_ids = {str(pp.id) for pp in reverted}
+    candidates = only if only is not None else [pp.id for pp in post.platform_posts.all()]
+    return [pid for pid in candidates if str(pid) not in reverted_ids]
 
 
 def _platform_status_map(post):
@@ -1083,7 +1371,13 @@ def save_post(request, workspace_id, post_id=None):
     if pinterest_board_error is not None:
         return pinterest_board_error
 
+    collaborators_error_response = _validate_instagram_collaborators(request, workspace)
+    if collaborators_error_response is not None:
+        return collaborators_error_response
+
     media_error = _validate_required_media(request, post, workspace, action)
+    if media_error is None and action not in _PUBLISH_COMMITTING_ACTIONS:
+        media_error = _scheduled_override_blocker(request, post, workspace)
     if media_error is not None:
         return media_error
 
@@ -1142,6 +1436,11 @@ def save_post(request, workspace_id, post_id=None):
         # Ensure PlatformPost rows exist for every selected account before the
         # queue service writes per-platform scheduled_at values.
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review before any slot is
+        # written, as it does for Schedule / Publish Now below.
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         # "Next Available" always places the post in the queue's soonest open
         # slot. It deliberately ignores the Schedule-panel date/time: those
         # inputs are prefilled from the post's own scheduled_at/proposed time
@@ -1155,7 +1454,9 @@ def save_post(request, workspace_id, post_id=None):
                 for q in queues:
                     add_to_queue(post, q)
                 # Transition every child whose scheduled_at was filled in.
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1181,12 +1482,18 @@ def save_post(request, workspace_id, post_id=None):
         post.proposed_publish_at = None
         post.save()
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        # Edited approved content goes back for review first (see add_to_queue above).
+        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted_accounts = {pp.social_account_id for pp in reverted}
+        queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         try:
             # One transaction across every queue (see add_to_queue above).
             with transaction.atomic():
                 for q in queues:
                     add_to_queue(post, q, priority=True)
-                _transition_post_children(post, "scheduled", only=_scoped_platform_post_ids(request, post))
+                _transition_post_children(
+                    post, "scheduled", only=_without_reverted(post, _scoped_platform_post_ids(request, post), reverted)
+                )
         except QueueFullError:
             return JsonResponse({"errors": {"queue": _QUEUE_FULL_MSG}}, status=400)
         _save_version(post, request.user)
@@ -1319,20 +1626,14 @@ def save_post(request, workspace_id, post_id=None):
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
     # Only ``approved`` children are reverted; anything else is a no-op.
-    content_changed = _orig_content is not None and _base_content_snapshot(post) != _orig_content
-    reverted_ids = {str(pp.id) for pp in _revert_approved_to_review(post)} if content_changed else set()
+    reverted = _revert_if_content_changed(post, _orig_content)
 
     # Move existing children to the requested target state (no-op for save_draft —
     # children that are already mid-workflow stay put). Children just reverted for
     # re-review are excluded so a same-save publish action can't drag them back
     # out of review.
     if pending_target:
-        if reverted_ids:
-            candidates = scoped_ids if scoped_ids is not None else [pp.id for pp in post.platform_posts.all()]
-            target_only = [pid for pid in candidates if str(pid) not in reverted_ids]
-        else:
-            target_only = scoped_ids
-        _transition_post_children(post, pending_target, only=target_only)
+        _transition_post_children(post, pending_target, only=_without_reverted(post, scoped_ids, reverted))
 
     # Save version
     _save_version(post, request.user)
@@ -1504,6 +1805,11 @@ def transition_platform_post(request, workspace_id, post_id, platform_post_id):
     return JsonResponse({"ok": True, "status": pp.status, "platform_post_id": str(pp.id)})
 
 
+# Statuses whose per-platform media an autosave may write: not yet in review or
+# scheduled, so a change needs no re-approval or media check.
+_AUTOSAVE_MEDIA_STATUSES = frozenset({"draft", "changes_requested", "rejected"})
+
+
 @login_required
 @require_permission("create_posts")
 @require_POST
@@ -1578,14 +1884,37 @@ def autosave(request, workspace_id, post_id=None):
     selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
     _remove_deselected_platform_posts(request, post, selected_ids)
     for acc_id in selected_ids:
-        PlatformPost.objects.get_or_create(
+        pp, _created = PlatformPost.objects.get_or_create(
             post=post,
             social_account_id=acc_id,
         )
+        # A draft's own media is kept like its text, through the same panel
+        # marker as the full save. Rows further along wait for that save, which
+        # checks the media (scheduled) or the review (approved) first.
+        if pp.status in _AUTOSAVE_MEDIA_STATUSES:
+            override_assets = _posted_media_override(request, acc_id, workspace)
+            override_ids = [str(asset.id) for asset in override_assets or []] or None
+            if override_assets is not None and override_ids != pp.platform_specific_media:
+                pp.platform_specific_media = override_ids
+                pp.save(update_fields=["platform_specific_media", "updated_at"])
+
+    # Instagram's settings go through the save's own rules here too: they decide
+    # whether the post goes out as a Story at all, so an autosave that said
+    # "Saved" while dropping them could publish a different format than shown.
+    # Published or publishing rows are history and stay as they went out.
+    instagram_rows = post.platform_posts.filter(
+        social_account_id__in=selected_ids,
+        social_account__platform__in=("instagram", "instagram_login"),
+    ).exclude(status__in=PlatformPost.PROTECTED_STATUSES)
+    for pp in instagram_rows:
+        before = pp.platform_extra
+        _apply_instagram_settings(request, post, pp)
+        if pp.platform_extra != before:
+            pp.save(update_fields=["platform_extra", "updated_at"])
 
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.
-    if orig_content is not None and _base_content_snapshot(post) != orig_content:
+    if _reviewable_content_changed(post, orig_content):
         _revert_approved_to_review(post)
 
     return HttpResponse(
@@ -1601,13 +1930,31 @@ def preview(request, workspace_id):
     """Live preview endpoint - renders platform-specific preview from form state.
 
     Called via HTMX with debounced POST from the composer.
-    Stateless - no DB queries except social account lookup.
+    Stateless - no DB queries except social account and media lookups.
     """
     workspace = _get_workspace(request, workspace_id)
     title = request.POST.get("title", "")
     caption = request.POST.get("caption", "")
     first_comment = request.POST.get("first_comment", "")
     selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
+
+    # The post's media: its attachments once saved, else the session's pending uploads.
+    media_items = []
+    post_id_str = request.POST.get("_autosave_post_id", "")
+    if post_id_str:
+        try:
+            post_obj = Post.objects.get(id=post_id_str, workspace=workspace)
+            for att in post_obj.media_attachments.select_related("media_asset").all():
+                media_items.append(_preview_media_item(att.media_asset))
+        except (Post.DoesNotExist, ValidationError, ValueError):
+            pass
+
+    if not media_items:
+        session_key = f"pending_media_{workspace.id}"
+        pending_ids = request.session.get(session_key, [])
+        if pending_ids:
+            for asset in MediaAsset.objects.filter(id__in=pending_ids, workspace=workspace):
+                media_items.append(_preview_media_item(asset))
 
     # Build preview data per platform
     previews = []
@@ -1625,6 +1972,19 @@ def preview(request, workspace_id):
             # Counted after escaping, so the badge matches what gets published.
             char_count = account.caption_wire_length(effective_caption)
             field_config = account.field_config
+            override_assets = _posted_media_override(request, account.id, workspace)
+            # This account's own media when it has some, else the post's.
+            account_media = [_preview_media_item(a) for a in override_assets] if override_assets else media_items
+            # An Instagram Story takes exactly one image or video, as the save
+            # enforces; with anything else the choice is dropped and the post
+            # previews as a feed post, Reel or carousel. Judged on what this
+            # account publishes, so its own media decides.
+            is_story = (
+                account.platform in ("instagram", "instagram_login")
+                and request.POST.get(f"instagram_post_type_{account.id}") == "story"
+                and len(account_media) == 1
+                and account_media[0]["media_type"] in ("image", "video")
+            )
             previews.append(
                 {
                     "account": account,
@@ -1638,43 +1998,11 @@ def preview(request, workspace_id):
                     if len(effective_caption) > char_limit
                     else effective_caption,
                     "needs_title": field_config["needs_title"],
+                    "media_items": account_media,
+                    "has_media_override": bool(override_assets),
+                    "is_story": is_story,
                 }
             )
-
-    # Gather media for preview - check pending session media or post attachments
-    from apps.media_library.models import MediaAsset
-
-    media_items = []
-    post_id_str = request.POST.get("_autosave_post_id", "")
-
-    if post_id_str:
-        try:
-            post_obj = Post.objects.get(id=post_id_str, workspace=workspace)
-            for att in post_obj.media_attachments.select_related("media_asset").all():
-                asset = att.media_asset
-                media_items.append(
-                    {
-                        "url": asset.file.url if asset.file else "",
-                        "is_video": asset.is_video,
-                        "filename": asset.filename,
-                    }
-                )
-        except Post.DoesNotExist:
-            pass
-
-    if not media_items:
-        # Check session pending media
-        session_key = f"pending_media_{workspace.id}"
-        pending_ids = request.session.get(session_key, [])
-        if pending_ids:
-            for asset in MediaAsset.objects.filter(id__in=pending_ids, workspace=workspace):
-                media_items.append(
-                    {
-                        "url": asset.file.url if asset.file else "",
-                        "is_video": asset.is_video,
-                        "filename": asset.filename,
-                    }
-                )
 
     return render(
         request,
@@ -1768,6 +2096,51 @@ def thumbnail_upload(request, workspace_id):
             "filename": asset.filename,
         }
     )
+
+
+@login_required
+@require_GET
+def override_media_picker(request, workspace_id):
+    """Library picker for one account's own media (images, GIFs and videos).
+
+    Selecting an asset dispatches a client-side event; nothing is attached to
+    the post server-side. Offers the same assets as the post's media picker.
+    """
+    workspace = _get_workspace(request, workspace_id)
+    assets = (
+        MediaAsset.objects.for_workspace_with_shared(workspace.id, workspace.organization_id)
+        .filter(media_type__in=[MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF, MediaAsset.MediaType.VIDEO])
+        .order_by("-created_at")[:50]
+    )
+    return render(
+        request,
+        "composer/partials/override_media_picker.html",
+        {"assets": assets, "workspace": workspace},
+    )
+
+
+@login_required
+@require_permission("create_posts")
+@require_POST
+def override_media_upload(request, workspace_id):
+    """Upload an image or video to the library for one account's own media.
+
+    Unlike ``upload_media`` it attaches nothing to the post: the composer adds
+    the returned asset to that account's override. Returns the same item shape
+    the composer's preview uses.
+    """
+    workspace = _get_workspace(request, workspace_id)
+    uploaded_file = request.FILES.get("file")
+    if not uploaded_file:
+        return JsonResponse({"error": "No file provided"}, status=400)
+    if sniff_mime(uploaded_file) not in ALLOWED_MIME_TYPES["image"] + ALLOWED_MIME_TYPES["video"]:
+        return JsonResponse({"error": "Only image and video files can be used here"}, status=400)
+    try:
+        asset = _store_composer_upload(request, workspace, uploaded_file)
+    except _UploadRejectedError as exc:
+        return JsonResponse({"error": str(exc)}, status=exc.status)
+    asset.refresh_from_db()
+    return JsonResponse(_preview_media_item(asset))
 
 
 _RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")

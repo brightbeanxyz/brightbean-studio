@@ -122,10 +122,22 @@ def list_messages(
         qs = qs.filter(status=status)
     if message_type:
         qs = qs.filter(message_type=message_type)
+    allowed = _allowlisted_account_ids(request)
     if social_account_id is not None:
-        if social_account_id not in _allowlisted_account_ids(request):
+        if social_account_id not in allowed:
             raise HttpError(403, "social_account_id is not in this key's allowlist.")
         qs = qs.filter(social_account_id=social_account_id)
+    if offset == 0 and allowed:
+        # A client reading the inbox from the top may be someone waiting on it:
+        # catch up the channels it reads, whose routine poll may be hours away,
+        # within the daily inbox share (a script may repeat this read).
+        from apps.inbox.tasks import request_inbox_sync
+
+        request_inbox_sync(
+            request.api_key.workspace_id,  # type: ignore[attr-defined]
+            account_ids=[social_account_id] if social_account_id is not None else allowed,
+            respect_cap=True,
+        )
     qs = qs.order_by("-received_at", "id")
 
     rows = list(qs[offset : offset + limit + 1])

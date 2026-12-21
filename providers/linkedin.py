@@ -53,6 +53,17 @@ LINKEDIN_HEADERS = {
 }
 
 
+def _comment_urn(comment: dict) -> str:
+    """A comment's URN from its thread (``object``) and ``id``; the bare id if either is missing.
+
+    LinkedIn: "An accurate key for a comment can always be constructed from the
+    comment's ``object`` field ... and its ID."
+    """
+    comment_id = str(comment.get("id", ""))
+    thread = comment.get("object", "")
+    return f"urn:li:comment:({thread},{comment_id})" if thread and comment_id else comment_id
+
+
 def _encode_urn(urn: str) -> str:
     """Percent-encode a LinkedIn URN for use as a URL path segment.
 
@@ -544,21 +555,63 @@ class LinkedInProvider(SocialProvider):
     # Inbox
     # ------------------------------------------------------------------
 
-    def get_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
-        # Determine author URN
+    def _inbox_author_urn(self, access_token: str) -> str | None:
+        """Whose posts the inbox poll reads comments on. A member by default."""
         profile = self.get_profile(access_token)
-        author = f"urn:li:person:{profile.platform_id}"
+        return f"urn:li:person:{profile.platform_id}"
 
-        # Fetch recent posts by this author
-        params: dict = {"q": "author", "author": author, "count": 20}
-        resp = self._request(
+    def _inbox_comments_page(self, access_token: str, post_urn: str, start: int):
+        return self._request(
             "GET",
-            f"{API_BASE}/rest/posts",
+            f"{API_BASE}/rest/socialActions/{_encode_urn(post_urn)}/comments",
             access_token=access_token,
             headers=LINKEDIN_HEADERS,
-            params=params,
+            params={"start": start, "count": 100},
         )
-        posts = resp.json().get("elements", [])
+
+    def _inbox_own_actors(self, access_token: str, author: str) -> set[str]:
+        """Actor URNs whose comments are our own and must not reach the inbox."""
+        return set()
+
+    # How many of the author's latest posts a routine poll reads comments on.
+    # Each post costs at least one comments request, so this is the poll's price.
+    _inbox_posts_per_poll = 20
+    # Page size for the explicit backfill's walk through every post.
+    _INBOX_POSTS_PAGE_SIZE = 50
+
+    def _inbox_posts(self, access_token: str, author: str, *, deep: bool) -> list[dict]:
+        """The author's posts to read comments on: the latest few, or all of them.
+
+        A routine poll reads only the latest ``_inbox_posts_per_poll``. ``deep``
+        (``backfill_inbox``) pages through every post instead, because a comment
+        inside the requested window can sit on any post, however old.
+        """
+        count = self._INBOX_POSTS_PAGE_SIZE if deep else self._inbox_posts_per_poll
+        posts: list[dict] = []
+        start = 0
+        while True:
+            resp = self._request(
+                "GET",
+                f"{API_BASE}/rest/posts",
+                access_token=access_token,
+                headers=LINKEDIN_HEADERS,
+                params={"q": "author", "author": author, "count": count, **({"start": start} if start else {})},
+            )
+            elements = resp.json().get("elements", [])
+            posts.extend(elements)
+            if not deep or len(elements) < count:
+                return posts
+            start += count
+
+    def get_messages(
+        self, access_token: str, since: datetime | None = None, *, deep: bool = False
+    ) -> list[InboxMessage]:
+        author = self._inbox_author_urn(access_token)
+        if not author:
+            return []
+        own_actors = self._inbox_own_actors(access_token, author)
+
+        posts = self._inbox_posts(access_token, author, deep=deep)
 
         messages: list[InboxMessage] = []
 
@@ -570,13 +623,7 @@ class LinkedInProvider(SocialProvider):
             # Fetch comments on this post
             start = 0
             while True:
-                c_resp = self._request(
-                    "GET",
-                    f"{API_BASE}/rest/socialActions/{_encode_urn(post_urn)}/comments",
-                    access_token=access_token,
-                    headers=LINKEDIN_HEADERS,
-                    params={"start": start, "count": 100},
-                )
+                c_resp = self._inbox_comments_page(access_token, post_urn, start)
                 c_data = c_resp.json()
                 elements = c_data.get("elements", [])
                 if not elements:
@@ -590,7 +637,15 @@ class LinkedInProvider(SocialProvider):
                         continue
 
                     actor_urn = comment.get("actor", "")
-                    comment_urn = comment.get("$URN", comment.get("id", ""))
+                    if actor_urn in own_actors:
+                        continue
+                    # The versioned /rest endpoint names the URN ``commentUrn`` and
+                    # has no ``$URN``; /v2 has ``$URN``. Without either, LinkedIn
+                    # documents the URN as the comment's ``object`` (its thread)
+                    # plus its ``id``. A bare ``id`` is neither a stable match for
+                    # the other endpoint nor a valid ``parentComment`` for a
+                    # reply, so it is the last resort.
+                    comment_urn = comment.get("commentUrn") or comment.get("$URN") or _comment_urn(comment)
                     comment_text = comment.get("message", {}).get("text", "")
 
                     # Use actor~ expansion if available, otherwise fall back to URN

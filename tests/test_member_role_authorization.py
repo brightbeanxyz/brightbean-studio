@@ -1004,9 +1004,11 @@ class ApprovalWorkflowGateTests(RoleAuthorizationBase):
 
 
 def test_heic_and_avif_are_not_mistaken_for_video():
-    for brand in (b"heic", b"mif1", b"avif"):
+    # HEIC/HEIF are images (Pillow reads them through pillow-heif); AVIF is still refused.
+    expected = {b"heic": "image/heic", b"mif1": "image/heif", b"avif": None}
+    for brand, mime in expected.items():
         head = b"\x00\x00\x00\x18ftyp" + brand + b"\x00" * 20
-        assert sniff_mime(io.BytesIO(head)) is None
+        assert sniff_mime(io.BytesIO(head)) == mime
 
 
 def test_legacy_quicktime_without_ftyp_is_recognised():
