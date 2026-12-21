@@ -109,6 +109,9 @@ def _resolve_publish_credentials(account):
         # The Page's own posts are authored by the organization; the inbox poll
         # and backfill_inbox list them by this id.
         credentials["organization_id"] = account.account_platform_id
+    elif platform == "google_business" and account.account_platform_id.startswith("locations/"):
+        # Post to the location that was connected, not the first one listed.
+        credentials["location_id"] = account.account_platform_id
     elif platform in ("instagram", "instagram_login"):
         credentials["ig_user_id"] = account.account_platform_id
         if platform == "instagram":
