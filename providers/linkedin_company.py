@@ -10,7 +10,7 @@ import logging
 
 from .exceptions import APIError
 from .linkedin import API_BASE, LINKEDIN_HEADERS, LinkedInProvider, _encode_urn
-from .types import CommentResult, ReplyResult
+from .types import CommentResult, PostMetrics, ReplyResult
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,55 @@ class LinkedInCompanyProvider(LinkedInProvider):
             headers=LINKEDIN_HEADERS,
         )
         return resp.json().get("author", "")
+
+    # organizationalEntityShareStatistics answers only for an organization and
+    # files a post under the list its URN belongs to: a ugcPost under
+    # ``ugcPosts``, a share under ``shares``. The base class sent every URN as
+    # ``shares[0]`` with no organization, which LinkedIn refuses with
+    # 400 QUERY_PARAM_NOT_ALLOWED, so a Page's posts never got stats.
+    def get_post_metrics(self, access_token: str, post_id: str) -> PostMetrics:
+        org_id = self.credentials.get("organization_id")
+        org_urn = f"urn:li:organization:{org_id}" if org_id else self._post_author(access_token, post_id)
+        if not org_urn.startswith("urn:li:organization:"):
+            raise APIError(
+                f"LinkedIn post {post_id} is not a Company Page post",
+                platform=self.platform_name,
+                retryable=False,
+            )
+        post_list = "ugcPosts" if post_id.startswith("urn:li:ugcPost:") else "shares"
+        # Rest.li 2.0 wants List(...) literal and the URNs inside it encoded;
+        # httpx's params would encode the parentheses too, so build the query.
+        query = (
+            f"q=organizationalEntity&organizationalEntity={_encode_urn(org_urn)}"
+            f"&{post_list}=List({_encode_urn(post_id)})"
+        )
+        resp = self._request(
+            "GET",
+            f"{API_BASE}/rest/organizationalEntityShareStatistics?{query}",
+            access_token=access_token,
+            headers=LINKEDIN_HEADERS,
+        )
+        data = resp.json()
+        elements = data.get("elements", [])
+        if not elements:
+            return PostMetrics(extra={"raw": data})
+
+        stats = elements[0].get("totalShareStatistics", {})
+        likes = stats.get("likeCount", 0)
+        comments = stats.get("commentCount", 0)
+        shares = stats.get("shareCount", 0)
+        clicks = stats.get("clickCount", 0)
+        return PostMetrics(
+            impressions=stats.get("impressionCount", 0),
+            reach=stats.get("uniqueImpressionsCount", 0),
+            # LinkedIn gives engagement only as a rate; count the actions.
+            engagements=likes + comments + shares + clicks,
+            likes=likes,
+            comments=comments,
+            shares=shares,
+            clicks=clicks,
+            extra={"raw_statistics": stats},
+        )
 
     def _page_actor(self, author: str, post_urn: str) -> str:
         if not author.startswith("urn:li:organization:"):

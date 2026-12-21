@@ -303,3 +303,92 @@ class TestCompanyPageComments:
             LinkedInCompanyProvider().reply_to_message("token-xyz", "urn:li:comment:(x,1)", "Thanks!")
 
         mock_request.assert_not_called()
+
+
+STATS_URL = "https://api.linkedin.com/rest/organizationalEntityShareStatistics"
+
+
+def _stats_response(stats: dict) -> MagicMock:
+    return _make_response(
+        {"elements": [{"organizationalEntity": "urn:li:organization:98765", "totalShareStatistics": stats}]}
+    )
+
+
+class TestGetPostMetrics:
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_ugc_post_is_asked_for_under_ugc_posts_for_its_page(self, mock_request):
+        """LinkedIn refuses ``shares[0]`` with no organization (400 QUERY_PARAM_NOT_ALLOWED)."""
+        mock_request.return_value = _stats_response({"impressionCount": 2})
+
+        LinkedInCompanyProvider({"organization_id": "98765"}).get_post_metrics("token-xyz", "urn:li:ugcPost:111")
+
+        url = mock_request.call_args.args[1]
+        assert url == (
+            f"{STATS_URL}?q=organizationalEntity"
+            f"&organizationalEntity={quote('urn:li:organization:98765', safe='')}"
+            f"&ugcPosts=List({quote('urn:li:ugcPost:111', safe='')})"
+        )
+        assert "params" not in mock_request.call_args.kwargs
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_share_is_asked_for_under_shares(self, mock_request):
+        mock_request.return_value = _stats_response({})
+
+        LinkedInCompanyProvider({"organization_id": "98765"}).get_post_metrics("token-xyz", "urn:li:share:222")
+
+        assert mock_request.call_args.args[1].endswith(f"&shares=List({quote('urn:li:share:222', safe='')})")
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_counts_are_mapped_and_engagements_add_up_the_actions(self, mock_request):
+        mock_request.return_value = _stats_response(
+            {
+                "impressionCount": 4562,
+                "uniqueImpressionsCount": 3101,
+                "likeCount": 65,
+                "commentCount": 43,
+                "shareCount": 2,
+                "clickCount": 97,
+                "engagement": 0.045,
+            }
+        )
+
+        metrics = LinkedInCompanyProvider({"organization_id": "98765"}).get_post_metrics(
+            "token-xyz", "urn:li:ugcPost:111"
+        )
+
+        assert (metrics.impressions, metrics.reach) == (4562, 3101)
+        assert (metrics.likes, metrics.comments, metrics.shares, metrics.clicks) == (65, 43, 2, 97)
+        assert metrics.engagements == 65 + 43 + 2 + 97
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_without_an_organization_id_the_page_is_read_from_the_post(self, mock_request):
+        mock_request.side_effect = [
+            _make_response({"author": "urn:li:organization:98765"}),
+            _stats_response({"impressionCount": 1}),
+        ]
+
+        metrics = LinkedInCompanyProvider().get_post_metrics("token-xyz", "urn:li:ugcPost:111")
+
+        assert metrics.impressions == 1
+        assert quote("urn:li:organization:98765", safe="") in mock_request.call_args.args[1]
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_a_member_post_is_refused_without_asking_for_stats(self, mock_request):
+        mock_request.return_value = _make_response({"author": "urn:li:person:abc"})
+
+        with pytest.raises(APIError) as excinfo:
+            LinkedInCompanyProvider().get_post_metrics("token-xyz", "urn:li:ugcPost:111")
+
+        assert mock_request.call_count == 1
+        assert excinfo.value.retryable is False
+
+    @patch.object(LinkedInCompanyProvider, "_request")
+    def test_no_elements_returns_empty_metrics(self, mock_request):
+        mock_request.return_value = _make_response({"elements": []})
+
+        metrics = LinkedInCompanyProvider({"organization_id": "98765"}).get_post_metrics(
+            "token-xyz", "urn:li:ugcPost:111"
+        )
+
+        assert metrics.impressions == 0
+        assert metrics.extra == {"raw": {"elements": []}}
