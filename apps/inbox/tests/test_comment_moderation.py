@@ -17,6 +17,7 @@ from apps.inbox.tasks import InboxSyncEngine
 from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from providers.exceptions import APIError, RateLimitError
+from providers.threads import ThreadsProvider
 
 pytestmark = pytest.mark.django_db
 
@@ -105,7 +106,7 @@ def test_delete_archives_and_records_who_did_it(as_role, user, comment, provider
 
 def test_delete_asks_for_confirmation(as_role, comment):
     page = as_role().get(f"/workspace/{comment.workspace_id}/inbox/{comment.id}/").content.decode()
-    assert "This cannot be undone." in page
+    assert "Delete this comment from Instagram? This cannot be undone." in page
 
 
 def test_a_second_delete_never_reaches_the_platform(comment, provider):
@@ -152,6 +153,25 @@ def test_other_platforms_have_no_buttons(as_role, inbox_message, provider):
     page = as_role().post(_url(inbox_message, "delete")).content.decode()
     provider.delete_comment.assert_not_called()
     assert "Hide comment" not in page
+    assert "Delete comment" not in page
+
+
+def test_a_provider_opts_in_to_each_action_on_its_own(as_role, comment, provider, monkeypatch):
+    """Threads, for one, can hide a reply it cannot delete."""
+    monkeypatch.setattr(ThreadsProvider, "set_comment_hidden", lambda *args: None)
+    SocialAccount.objects.filter(pk=comment.social_account_id).update(platform="threads")
+    provider.set_comment_hidden.side_effect = APIError("secret trace", status_code=400)
+    client = as_role()
+
+    page = client.post(_url(comment, "hide"), {"hidden": "true"}).content.decode()
+    provider.set_comment_hidden.assert_called_once_with("tok", "17900001", True)
+    assert "Threads refused the change." in page
+    assert "Instagram" not in page
+    assert "Hide comment" in page
+    assert "Delete comment" not in page
+
+    client.post(_url(comment, "delete"))
+    provider.delete_comment.assert_not_called()
 
 
 @pytest.mark.parametrize("action", ["hide", "delete"])

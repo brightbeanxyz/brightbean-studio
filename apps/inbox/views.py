@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from apps.analytics.services import platform_name
 from apps.members.decorators import require_permission
 from apps.members.models import WorkspaceMembership
 from apps.notifications.engine import notify
@@ -99,7 +100,9 @@ def _detail_context(workspace, message, *, actor=None):
         "reply_eligibility": inbox_services.reply_eligibility(message, origin="web_inbox", actor=actor),
         "dm_conversation": dm_conversation,
         "dm_inbound_count": len(inbound),
-        "can_moderate_comment": inbox_services.can_moderate_comment(message),
+        "can_hide_comment": inbox_services.can_hide_comment(message),
+        "can_delete_comment": inbox_services.can_delete_comment(message),
+        "platform_name": platform_name(message.social_account),
     }
 
 

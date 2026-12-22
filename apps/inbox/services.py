@@ -19,7 +19,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from providers import get_provider
+from apps.analytics.services import platform_name
+from providers import PROVIDER_REGISTRY, get_provider
+from providers.base import SocialProvider
 from providers.exceptions import MessagingError
 from providers.meta_messaging import META_DM_PLATFORMS
 
@@ -38,10 +40,6 @@ _COMMENT_LIKE_TYPES = {
 
 # States a reply can be sent (or re-sent) from.
 _SENDABLE_STATUSES = {InboxReply.Status.DRAFT, InboxReply.Status.FAILED}
-
-
-# Platforms whose comments can be hidden and deleted from the inbox.
-_MODERATABLE_PLATFORMS = {"instagram", "instagram_login"}
 
 
 class ReplyStateError(ValueError):
@@ -279,20 +277,31 @@ def send_reply(*, message: InboxMessage, body: str, author=None, origin=PROGRAMM
 # ---------------------------------------------------------------------------
 
 
-def can_moderate_comment(message: InboxMessage) -> bool:
-    """Whether ``message`` is a comment we can hide or delete.
+def _can_moderate(message: InboxMessage, method: str) -> bool:
+    """Whether ``message`` is a live comment whose provider implements ``method``.
 
-    Mentions are excluded on purpose: they live on somebody else's post, and a
-    caption mention carries a *media* id, not a comment id.
+    A platform opts in by overriding the method, so adding one needs no change
+    here. Mentions are excluded on purpose: they live on somebody else's post,
+    and a caption mention carries a *media* id, not a comment id.
     """
+    provider_cls = PROVIDER_REGISTRY.get(message.social_account.platform)
     return (
         message.message_type == InboxMessage.MessageType.COMMENT
-        and message.social_account.platform in _MODERATABLE_PLATFORMS
+        and provider_cls is not None
+        and getattr(provider_cls, method) is not getattr(SocialProvider, method)
         and not (message.extra or {}).get("comment_deleted_at")
     )
 
 
-def _moderation_failure_reason(exc: Exception) -> str:
+def can_hide_comment(message: InboxMessage) -> bool:
+    return _can_moderate(message, "set_comment_hidden")
+
+
+def can_delete_comment(message: InboxMessage) -> bool:
+    return _can_moderate(message, "delete_comment")
+
+
+def _moderation_failure_reason(exc: Exception, platform: str) -> str:
     import httpx
 
     from providers.exceptions import APIError, OAuthError, RateLimitError, TokenExpiredError
@@ -306,11 +315,11 @@ def _moderation_failure_reason(exc: Exception) -> str:
     # it is marked permanent, which is how a call we refused to send reports itself.
     unconfirmed = isinstance(exc, APIError) and status_code is None and exc.retryable
     if isinstance(exc, httpx.TransportError) or unconfirmed or (status_code is not None and status_code >= 500):
-        return "Instagram did not confirm the change. Check the comment on Instagram before trying again."
-    return "Instagram refused the change. The comment may already be gone, or the account may need to be reconnected."
+        return f"{platform} did not confirm the change. Check the comment on {platform} before trying again."
+    return f"{platform} refused the change. The comment may already be gone, or the account may need to be reconnected."
 
 
-def _moderate_comment(message: InboxMessage, action: str, call, apply) -> InboxMessage:
+def _moderate_comment(message: InboxMessage, action: str, *, allowed, call, apply) -> InboxMessage:
     """Run ``call`` against the platform, then ``apply`` the confirmed result.
 
     The row stays locked through both steps, so two people acting on the same
@@ -322,7 +331,7 @@ def _moderate_comment(message: InboxMessage, action: str, call, apply) -> InboxM
         message = (
             InboxMessage.objects.select_for_update(of=("self",)).select_related("social_account").get(pk=message.pk)
         )
-        if not can_moderate_comment(message):
+        if not allowed(message):
             raise ModerationError("This comment can no longer be changed from the inbox.")
         account = message.social_account
         try:
@@ -337,7 +346,7 @@ def _moderate_comment(message: InboxMessage, action: str, call, apply) -> InboxM
                 type(exc).__name__,
                 getattr(exc, "status_code", None),
             )
-            raise ModerationError(_moderation_failure_reason(exc)) from exc
+            raise ModerationError(_moderation_failure_reason(exc, platform_name(account))) from exc
         apply(message)
     logger.info("Comment moderated: action=%s message_id=%s platform=%s", action, message.id, account.platform)
     return message
@@ -353,7 +362,8 @@ def set_comment_hidden(message: InboxMessage, *, hidden: bool) -> InboxMessage:
         row.extra = {**(row.extra or {}), "comment_hidden": hidden}
         row.save(update_fields=["extra"])
 
-    return _moderate_comment(message, "hide" if hidden else "unhide", call, apply)
+    action = "hide" if hidden else "unhide"
+    return _moderate_comment(message, action, allowed=can_hide_comment, call=call, apply=apply)
 
 
 def delete_comment(message: InboxMessage, *, actor=None) -> InboxMessage:
@@ -375,4 +385,4 @@ def delete_comment(message: InboxMessage, *, actor=None) -> InboxMessage:
         row.status = InboxMessage.Status.ARCHIVED
         row.save(update_fields=["extra", "status"])
 
-    return _moderate_comment(message, "delete", call, apply)
+    return _moderate_comment(message, "delete", allowed=can_delete_comment, call=call, apply=apply)
