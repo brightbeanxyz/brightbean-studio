@@ -19,7 +19,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from providers import get_provider
+from apps.analytics.services import platform_name
+from providers import PROVIDER_REGISTRY, get_provider
+from providers.base import SocialProvider
 from providers.exceptions import MessagingError
 from providers.meta_messaging import META_DM_PLATFORMS
 
@@ -42,6 +44,10 @@ _SENDABLE_STATUSES = {InboxReply.Status.DRAFT, InboxReply.Status.FAILED}
 
 class ReplyStateError(ValueError):
     """Raised when an operation is not valid for a reply's current status."""
+
+
+class ModerationError(Exception):
+    """A comment could not be moderated. The text is safe to show to the user."""
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +97,8 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
         extra.setdefault("recipient_id", recipient)
 
     if message.message_type in _COMMENT_LIKE_TYPES:
+        if (message.extra or {}).get("comment_deleted_at"):
+            raise MessagingError("This comment was deleted from the platform.", platform=account.platform)
         result = provider.reply_to_comment(
             access_token=account.oauth_access_token,
             comment_id=message.platform_message_id,
@@ -262,3 +270,119 @@ def send_reply(*, message: InboxMessage, body: str, author=None, origin=PROGRAMM
         if not (message.message_type == "dm" and message.social_account.platform in META_DM_PLATFORMS):
             InboxReply.objects.filter(pk=reply.pk, status=InboxReply.Status.FAILED).delete()
         raise
+
+
+# ---------------------------------------------------------------------------
+# Comment moderation
+# ---------------------------------------------------------------------------
+
+
+def _can_moderate(message: InboxMessage, method: str) -> bool:
+    """Whether ``message`` is a live comment whose provider implements ``method``.
+
+    A platform opts in by overriding the method, so adding one needs no change
+    here. Mentions are excluded on purpose: they live on somebody else's post,
+    and a caption mention carries a *media* id, not a comment id.
+    """
+    provider_cls = PROVIDER_REGISTRY.get(message.social_account.platform)
+    return (
+        message.message_type == InboxMessage.MessageType.COMMENT
+        and provider_cls is not None
+        and getattr(provider_cls, method) is not getattr(SocialProvider, method)
+        and not (message.extra or {}).get("comment_deleted_at")
+    )
+
+
+def can_hide_comment(message: InboxMessage) -> bool:
+    return _can_moderate(message, "set_comment_hidden")
+
+
+def can_delete_comment(message: InboxMessage) -> bool:
+    return _can_moderate(message, "delete_comment")
+
+
+def _moderation_failure_reason(exc: Exception, platform: str) -> str:
+    import httpx
+
+    from providers.exceptions import APIError, OAuthError, RateLimitError, TokenExpiredError
+
+    if isinstance(exc, RateLimitError):
+        return "The account has hit its rate limit. Wait a few minutes and try again."
+    if isinstance(exc, TokenExpiredError | OAuthError):
+        return "The connection has expired. Reconnect the account in Workspace Settings."
+    status_code = getattr(exc, "status_code", None)
+    # An APIError without a status means no answer we can trust came back, unless
+    # it is marked permanent, which is how a call we refused to send reports itself.
+    unconfirmed = isinstance(exc, APIError) and status_code is None and exc.retryable
+    if isinstance(exc, httpx.TransportError) or unconfirmed or (status_code is not None and status_code >= 500):
+        return f"{platform} did not confirm the change. Check the comment on {platform} before trying again."
+    return f"{platform} refused the change. The comment may already be gone, or the account may need to be reconnected."
+
+
+def _moderate_comment(message: InboxMessage, action: str, *, allowed, call, apply) -> InboxMessage:
+    """Run ``call`` against the platform, then ``apply`` the confirmed result.
+
+    The row stays locked through both steps, so two people acting on the same
+    comment are served one after the other and the second sees the first's result.
+    """
+    from apps.publisher.engine import _resolve_publish_credentials
+
+    with transaction.atomic():
+        message = (
+            InboxMessage.objects.select_for_update(of=("self",)).select_related("social_account").get(pk=message.pk)
+        )
+        if not allowed(message):
+            raise ModerationError("This comment can no longer be changed from the inbox.")
+        account = message.social_account
+        try:
+            provider = get_provider(account.platform, _resolve_publish_credentials(account))
+            call(provider, account.oauth_access_token, message.platform_message_id)
+        except Exception as exc:
+            logger.warning(
+                "Comment moderation failed: action=%s message_id=%s platform=%s error_type=%s status=%s",
+                action,
+                message.id,
+                account.platform,
+                type(exc).__name__,
+                getattr(exc, "status_code", None),
+            )
+            raise ModerationError(_moderation_failure_reason(exc, platform_name(account))) from exc
+        apply(message)
+    logger.info("Comment moderated: action=%s message_id=%s platform=%s", action, message.id, account.platform)
+    return message
+
+
+def set_comment_hidden(message: InboxMessage, *, hidden: bool) -> InboxMessage:
+    """Hide a comment from the public, or show it again."""
+
+    def call(provider, token, comment_id):
+        provider.set_comment_hidden(token, comment_id, hidden)
+
+    def apply(row):
+        row.extra = {**(row.extra or {}), "comment_hidden": hidden}
+        row.save(update_fields=["extra"])
+
+    action = "hide" if hidden else "unhide"
+    return _moderate_comment(message, action, allowed=can_hide_comment, call=call, apply=apply)
+
+
+def delete_comment(message: InboxMessage, *, actor=None) -> InboxMessage:
+    """Permanently delete a comment on the platform and archive it here.
+
+    The inbox row is kept, with who deleted it and when: the platform copy is
+    gone for good, so this is the only record left of what was removed.
+    """
+
+    def call(provider, token, comment_id):
+        provider.delete_comment(token, comment_id)
+
+    def apply(row):
+        row.extra = {
+            **(row.extra or {}),
+            "comment_deleted_at": timezone.now().isoformat(),
+            "comment_deleted_by": str(actor.pk) if actor is not None else "",
+        }
+        row.status = InboxMessage.Status.ARCHIVED
+        row.save(update_fields=["extra", "status"])
+
+    return _moderate_comment(message, "delete", allowed=can_delete_comment, call=call, apply=apply)
