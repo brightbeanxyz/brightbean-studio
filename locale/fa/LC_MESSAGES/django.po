@@ -703,3 +703,18 @@ msgstr[1] "%(total)s حساب متصل‌اند."
 #, python-format
 msgid "%(elapsed)s ago"
 msgstr "%(elapsed)s پیش"
+
+msgid "Calendar type"
+msgstr "نوع تقویم"
+
+msgid "Solar Hijri"
+msgstr "شمسی"
+
+msgid "Gregorian"
+msgstr "میلادی"
+
+msgid "Previous period"
+msgstr "بازهٔ قبل"
+
+msgid "Next period"
+msgstr "بازهٔ بعد"

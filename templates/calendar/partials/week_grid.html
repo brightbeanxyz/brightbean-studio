@@ -6,11 +6,11 @@ Context: week_days, week_slots, workspace.
 <div class="bg-white overflow-auto" style="animation: slideUp 200ms cubic-bezier(0.16,1,0.3,1) both; max-height: calc(100vh - 200px);">
     <!-- Day headers -->
     <div class="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] border-b border-stone-200 sticky top-0 bg-white z-10">
-        <div class="border-r border-stone-200"></div>
-        {% for day in week_days %}
-        <div class="px-2 py-2 text-center border-r border-stone-200 last:border-r-0 {% if day == today %}bg-orange-50{% endif %}">
-            <div class="text-[10px] font-semibold text-stone-400 uppercase">{{ day|date:"D" }}</div>
-            <div class="text-sm font-semibold {% if day == today %}text-orange-600{% else %}text-stone-700{% endif %}">{{ day.day }}</div>
+        <div class="border-e border-stone-200"></div>
+        {% for header in week_headers %}
+        <div class="px-2 py-2 text-center border-e border-stone-200 last:border-e-0 {% if header.date == today %}bg-orange-50{% endif %}">
+            <div class="text-[10px] font-semibold text-stone-400 uppercase">{{ header.name }}</div>
+            <div class="text-sm font-semibold {% if header.date == today %}text-orange-600{% else %}text-stone-700{% endif %}">{{ header.number }}</div>
         </div>
         {% endfor %}
     </div>
@@ -18,11 +18,11 @@ Context: week_days, week_slots, workspace.
     <!-- Hour rows -->
     {% for hour, day_cells in week_slots %}
     <div class="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] border-b border-stone-100 min-h-[56px]">
-        <div class="border-r border-stone-200 px-2 py-1 text-right">
+        <div class="border-e border-stone-200 px-2 py-1 text-end">
             <span class="text-[11px] font-medium text-stone-400 tabular-nums">{{ hour }}:00</span>
         </div>
         {% for cell in day_cells %}
-        <div class="border-r border-stone-100 last:border-r-0 p-1 cal-add-cell cal-drop {% if cell.posts or cell.slots %}has-posts{% endif %} {% if cell.day == today %}bg-orange-50/30{% endif %}"
+        <div class="border-e border-stone-100 last:border-e-0 p-1 cal-add-cell cal-drop {% if cell.posts or cell.slots %}has-posts{% endif %} {% if cell.day == today %}bg-orange-50/30{% endif %}"
              data-date="{{ cell.compose_date }}" data-time="{{ cell.compose_time }}">
             {% if cell.day > today or cell.day == today and hour >= current_hour %}
             <a href="{% url 'composer:compose' workspace_id=workspace.id %}?scheduled_date={{ cell.compose_date }}&scheduled_time={{ cell.compose_time }}" class="cal-add-btn" title="Create post">

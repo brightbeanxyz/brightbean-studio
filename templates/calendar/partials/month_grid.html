@@ -9,7 +9,7 @@ Enhanced with: holidays, custom events, category colors, recurring badges.
     <!-- Day headers -->
     <div class="grid grid-cols-7 border-b border-stone-200 bg-stone-50">
         {% for day_name in day_names %}
-        <div class="px-3 py-2.5 text-xs font-semibold text-stone-500 text-center border-r border-stone-200 last:border-r-0 tracking-wide">
+        <div class="px-3 py-2.5 text-xs font-semibold text-stone-500 text-center border-e border-stone-200 last:border-e-0 tracking-wide">
             {{ day_name }}
         </div>
         {% endfor %}
@@ -27,7 +27,7 @@ Enhanced with: holidays, custom events, category colors, recurring badges.
             </a>
             {% endif %}
             <div class="flex items-center justify-between mb-1">
-                <div class="day-num">{{ day.date.day }}</div>
+                <div class="day-num">{{ day.number }}</div>
                 {% if day.holidays %}
                 <div class="flex items-center gap-0.5">
                     {% for h in day.holidays %}

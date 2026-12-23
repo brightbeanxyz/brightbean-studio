@@ -14,6 +14,7 @@ django-background-tasks>=1.2,<2.0
 # Frontend
 django-tailwind[reload]>=3.8,<4.0
 django-htmx>=1.19,<2.0
+jdatetime>=5.2,<7
 
 # Storage
 django-storages[s3]>=1.14,<2.0

@@ -1,6 +1,5 @@
 """Views for the Content Calendar (F-2.3) and Publish page."""
 
-import calendar as cal_mod
 import json
 import uuid
 from collections import defaultdict
@@ -12,6 +11,7 @@ from django.db.models import QuerySet
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from django.utils import dateformat
 
 from apps.common.validators import is_valid_hex_color
 from apps.composer.models import ContentCategory, PlatformPost, Post
@@ -20,6 +20,7 @@ from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 
+from .calendar_system import CALENDAR_COOKIE, CALENDAR_TYPES, CalendarSystem
 from .holidays import get_holidays_for_range
 from .models import CustomCalendarEvent, PostingSlot, Queue, QueueEntry
 
@@ -653,7 +654,9 @@ def calendar_view(request, workspace_id):
     mode = request.GET.get("mode", default_mode)
     active_tab = request.GET.get("tab", "queue")
     view_type = request.GET.get("view", "month")
-    target_date = _parse_date(request.GET.get("date"))
+    if view_type not in ("month", "week", "day"):
+        view_type = "month"
+    calendar = CalendarSystem.for_request(request)
 
     # Connected accounts for calendar filter UI
     social_accounts = (
@@ -706,13 +709,29 @@ def calendar_view(request, workspace_id):
 
     display_tz = zoneinfo.ZoneInfo(publish_ctx["display_timezone"])
     today = _tz.now().astimezone(display_tz).date()
+    target_date = _parse_date(request.GET.get("date"), default=today)
+    if not date(2, 1, 1) <= target_date <= date(9997, 12, 31):
+        target_date = today
+    if calendar.jalali and target_date < date(623, 1, 1):
+        calendar = CalendarSystem("gregorian")
     if view_type == "week":
-        week_start = target_date - timedelta(days=target_date.weekday())
+        week_start = calendar.week_start(target_date)
         is_today_in_view = week_start <= today <= week_start + timedelta(days=6)
     elif view_type == "day":
         is_today_in_view = target_date == today
     else:  # month (and any fallback)
-        is_today_in_view = (target_date.year, target_date.month) == (today.year, today.month)
+        month_start, month_end = calendar.month_bounds(target_date)
+        is_today_in_view = month_start <= today < month_end
+
+    calendar_queries = {}
+    for kind in CALENDAR_TYPES:
+        query = request.GET.copy()
+        query.pop("_switch_mode", None)
+        query["mode"] = "calendar"
+        query["view"] = view_type
+        query["date"] = target_date.isoformat()
+        query["calendar"] = kind
+        calendar_queries[kind] = query.urlencode()
 
     context = {
         "workspace": workspace,
@@ -727,6 +746,8 @@ def calendar_view(request, workspace_id):
         "status_choices": Post.Status.choices,
         "show_holidays": show_holidays,
         "is_today_in_view": is_today_in_view,
+        "calendar_system": calendar,
+        "calendar_queries": calendar_queries,
         **publish_ctx,
     }
 
@@ -743,19 +764,22 @@ def calendar_view(request, workspace_id):
     is_htmx = getattr(request, "htmx", False)
     if is_htmx and request.GET.get("_switch_mode"):
         if mode == "list":
-            return render(request, "calendar/partials/publish_list_shell.html", context)
+            response = render(request, "calendar/partials/publish_list_shell.html", context)
         else:
             # Render the full calendar shell (toolbar + grid) for mode switch.
             # We still need the calendar data populated in context first.
             _populate_calendar_context(request, workspace, view_type, target_date, context)
-            return render(request, "calendar/partials/publish_calendar_shell.html", context)
-
-    # Full page or calendar HTMX partial (sub-view switching within calendar)
-    if mode == "calendar":
-        return _render_calendar_partial(request, workspace, view_type, target_date, context)
-
-    # Full page in list mode
-    return render(request, "calendar/calendar.html", context)
+            response = render(request, "calendar/partials/publish_calendar_shell.html", context)
+    elif mode == "calendar":
+        response = _render_calendar_partial(request, workspace, view_type, target_date, context)
+    else:
+        response = render(request, "calendar/calendar.html", context)
+    preference = request.GET.get("calendar")
+    if preference in CALENDAR_TYPES:
+        response.set_cookie(
+            CALENDAR_COOKIE, preference, max_age=365 * 86400, samesite="Lax", httponly=True, secure=request.is_secure()
+        )
+    return response
 
 
 def _populate_calendar_context(request, workspace, view_type, target_date, context):
@@ -793,9 +817,14 @@ def _month_view_data(request, workspace, target_date, context):
 
     display_tz = zoneinfo.ZoneInfo(context.get("display_timezone", "UTC"))
 
-    year, month = target_date.year, target_date.month
-    cal = cal_mod.Calendar(firstweekday=0)  # Monday first
-    weeks = cal.monthdatescalendar(year, month)
+    calendar = context.get("calendar_system") or CalendarSystem.for_request(request)
+    month_start, month_end = calendar.month_bounds(target_date)
+    first_week = calendar.week_start(month_start)
+    last_week = calendar.week_start(month_end - timedelta(days=1))
+    weeks = [
+        [first_week + timedelta(days=offset + weekday) for weekday in range(7)]
+        for offset in range(0, (last_week - first_week).days + 1, 7)
+    ]
 
     # Get all platform posts for this month range (one chip per PlatformPost)
     # Widen by ±1 day to handle timezone boundary shifts
@@ -853,7 +882,8 @@ def _month_view_data(request, workspace, target_date, context):
             week_data.append(
                 {
                     "date": day,
-                    "is_current_month": day.month == month,
+                    "number": calendar.day_number(day),
+                    "is_current_month": month_start <= day < month_end,
                     "is_today": day == today,
                     "is_past": day < today,
                     "posts": day_posts[:3],
@@ -866,17 +896,16 @@ def _month_view_data(request, workspace, target_date, context):
         calendar_weeks.append(week_data)
 
     # Navigation
-    prev_month = (date(year, month, 1) - timedelta(days=1)).replace(day=1)
-    next_month = (date(year, month, 28) + timedelta(days=4)).replace(day=1)
+    prev_month, _ = calendar.month_bounds(month_start - timedelta(days=1))
 
     context.update(
         {
             "calendar_weeks": calendar_weeks,
-            "period_label": date(year, month, 1).strftime("%B %Y"),
+            "period_label": calendar.format_date(month_start, "F Y", "%B %Y"),
             "prev_date": prev_month.isoformat(),
-            "next_date": next_month.isoformat(),
+            "next_date": month_end.isoformat(),
             "unscheduled_drafts": drafts,
-            "day_names": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+            "day_names": [dateformat.format(day, "l") for day in weeks[0]],
         }
     )
 
@@ -894,9 +923,9 @@ def _week_view_data(request, workspace, target_date, context):
 
     display_tz = zoneinfo.ZoneInfo(context.get("display_timezone", "UTC"))
 
-    # Find Monday of the target week
-    monday = target_date - timedelta(days=target_date.weekday())
-    week_days = [monday + timedelta(days=i) for i in range(7)]
+    calendar = context.get("calendar_system") or CalendarSystem.for_request(request)
+    week_start = calendar.week_start(target_date)
+    week_days = [week_start + timedelta(days=i) for i in range(7)]
 
     # Widen query by ±1 day to handle timezone boundary shifts
     platform_posts = list(
@@ -949,13 +978,20 @@ def _week_view_data(request, workspace, target_date, context):
     context.update(
         {
             "week_days": week_days,
+            "week_headers": [
+                {"date": day, "name": dateformat.format(day, "l"), "number": calendar.day_number(day)}
+                for day in week_days
+            ],
             "hours": hours,
             "week_slots": week_slots,
             "today": now.date(),
             "current_hour": now.hour,
-            "prev_date": (monday - timedelta(weeks=1)).isoformat(),
-            "next_date": (monday + timedelta(weeks=1)).isoformat(),
-            "period_label": f"{week_days[0].strftime('%b %d')} – {week_days[6].strftime('%b %d, %Y')}",
+            "prev_date": (week_start - timedelta(weeks=1)).isoformat(),
+            "next_date": (week_start + timedelta(weeks=1)).isoformat(),
+            "period_label": "{} – {}".format(
+                calendar.format_date(week_days[0], "j M", "%d %B %Y"),
+                calendar.format_date(week_days[-1], "j M Y", "%d %B %Y"),
+            ),
         }
     )
 
@@ -1014,6 +1050,7 @@ def _day_view_data(request, workspace, target_date, context):
     from django.utils import timezone as _tz
 
     now = _tz.now().astimezone(display_tz)
+    calendar = context.get("calendar_system") or CalendarSystem.for_request(request)
     context.update(
         {
             "day_slots": day_slots,
@@ -1024,7 +1061,7 @@ def _day_view_data(request, workspace, target_date, context):
             "current_hour": now.hour,
             "prev_date": (target_date - timedelta(days=1)).isoformat(),
             "next_date": (target_date + timedelta(days=1)).isoformat(),
-            "period_label": target_date.strftime("%A, %B %d, %Y"),
+            "period_label": calendar.format_date(target_date, "l, F j, Y", "%A %d %B %Y"),
         }
     )
 
