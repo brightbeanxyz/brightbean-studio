@@ -93,13 +93,19 @@ def grant_details(account, provider):
 
 
 def record_failure(account, exc, provider):
+    raw = getattr(exc, "raw_response", {})
+    error = raw.get("error", {}) if isinstance(raw, dict) else {}
+    code = error.get("code") if isinstance(error, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if code == 10 and "not enough viewers" in (message if isinstance(message, str) else str(exc)).lower():
+        # Meta answers code 10 when one media item has too few viewers to show insights: that item simply
+        # has no insights yet, so the account's access status must not change.
+        logger.info("Instagram insights for account %s: not enough viewers yet for one media item", account.pk)
+        return
     account._instagram_analytics_failed = True
     if isinstance(exc, QuotaExceededError):
         record_status(account, SocialAccount.AnalyticsStatus.TEMPORARY, "quota_backoff")
         return
-    raw = getattr(exc, "raw_response", {})
-    error = raw.get("error", {}) if isinstance(raw, dict) else {}
-    code = error.get("code") if isinstance(error, dict) else None
     if isinstance(exc, TokenExpiredError) or code == 190:
         record_status(account, SocialAccount.AnalyticsStatus.RECONNECT, "expired_user_token")
         return
