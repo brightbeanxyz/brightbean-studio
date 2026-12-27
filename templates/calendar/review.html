@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% load tz %}
+
+{% block title %}Review posts{% endblock %}
+
+{% block content %}
+<div class="w-full min-w-0 max-w-5xl mx-auto px-4 py-4">
+    {% if not total %}
+    <h1 class="text-xl font-semibold">Review posts</h1>
+    <p class="mt-2 text-stone-500">There are no posts to review yet.</p>
+    {% else %}
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+            <h1 class="text-xl font-semibold">Post {{ number }} of {{ total }}</h1>
+            <p class="text-sm text-stone-500">{% timezone timezone_name %}{{ when|date:"D j M Y, H:i" }}{% endtimezone %} ({{ timezone_name }})</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            {% if previous_link %}<a id="review-previous" href="{{ previous_link }}" class="px-4 py-2 text-sm font-semibold rounded-lg border border-stone-300">← Previous</a>{% endif %}
+            <form method="get" class="flex items-center gap-2">
+                <select name="post" id="review-jump" class="min-w-0 max-w-full text-sm rounded-lg border border-stone-300 px-2 py-2" aria-label="Jump to a post">
+                    {% for key, label in choices %}<option value="{{ key }}" {% if key == item.key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <button type="submit" class="px-3 py-2 text-sm rounded-lg border border-stone-300">Go</button>
+            </form>
+            <a href="{% url 'calendar:review' workspace_id=workspace.id %}" class="px-3 py-2 text-sm rounded-lg border border-stone-300">Next up</a>
+            {% if next_link %}<a id="review-next" href="{{ next_link }}" class="px-4 py-2 text-sm font-semibold text-white rounded-lg" style="background: var(--primary);">Next →</a>{% endif %}
+        </div>
+    </div>
+
+    <div class="flex flex-wrap gap-2 mb-4">
+        {% for pp in platform_posts %}
+        <span class="inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm {% if pp.status == 'published' %}bg-green-100 text-green-800{% elif pp.status == 'failed' %}bg-red-100 text-red-800{% else %}bg-stone-100 text-stone-700{% endif %}">
+            {{ pp.social_account.get_platform_display }} · {% if pp.status == 'published' %}Published ✓{% else %}{{ pp.get_status_display }}, not published{% endif %}
+        </span>
+        {% endfor %}
+    </div>
+
+    <div class="flex flex-col md:flex-row gap-6 md:items-start">
+        <div class="w-full min-w-0 md:w-1/2 flex flex-col items-center gap-3">
+            {% for asset in media %}
+                {% if asset.media_type == "video" %}
+                <video controls playsinline preload="metadata" class="w-full rounded-xl bg-black" style="max-height: 75vh;"
+                       src="{% url 'composer:media_stream' workspace_id=workspace.id asset_id=asset.id %}"></video>
+                {% else %}
+                <img src="{{ asset.file.url }}" alt="{{ asset.filename }}" class="max-w-full rounded-xl" style="max-height: 75vh;">
+                {% endif %}
+            {% empty %}
+                <p class="text-stone-500">Text only, no picture or video.</p>
+            {% endfor %}
+        </div>
+
+        <div class="w-full min-w-0 md:w-1/2 flex flex-col gap-4">
+            {% for caption, channels in captions %}
+            <div class="rounded-xl border border-stone-200 p-3">
+                <div class="text-xs text-stone-500 mb-1">{{ channels|join:", " }}</div>
+                <div dir="auto" class="whitespace-pre-wrap break-words overflow-y-auto" style="max-height: 30vh;">{{ caption|default:"No text." }}</div>
+            </div>
+            {% endfor %}
+
+            <form method="post" class="flex flex-col gap-2">
+                {% csrf_token %}
+                <input type="hidden" name="post" value="{{ item.key }}">
+                <label for="review-note" class="font-semibold">What should change in this post?</label>
+                <textarea id="review-note" name="body" rows="10" dir="auto" required
+                          class="w-full rounded-lg border border-stone-300 p-3" style="resize: vertical;"></textarea>
+                <div class="flex items-center gap-3">
+                    <button type="submit" class="px-4 py-2 text-sm font-semibold text-white rounded-lg" style="background: var(--primary);">Save note</button>
+                    {% if saved %}<span class="text-sm text-green-700">Saved.</span>{% endif %}
+                </div>
+            </form>
+
+            {% for note in notes %}
+            <div class="rounded-xl bg-stone-100 p-3">
+                <div class="text-xs text-stone-500 mb-1">{{ note.author.display_name|default:"Someone" }} · {% timezone timezone_name %}{{ note.created_at|date:"j M, H:i" }}{% endtimezone %}</div>
+                <div dir="auto" class="whitespace-pre-wrap break-words">{{ note.body }}</div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<script nonce="{{ request.csp_nonce }}">
+(function () {
+    var jump = document.getElementById("review-jump");
+    if (jump) jump.addEventListener("change", function () { jump.form.submit(); });
+    document.addEventListener("keydown", function (event) {
+        // Leave the arrows to whatever has them: typing, the list, the video's seek bar.
+        if (event.altKey || event.ctrlKey || event.metaKey || /^(TEXTAREA|INPUT|SELECT|VIDEO)$/.test(event.target.tagName)) return;
+        var id = event.key === "ArrowLeft" ? "review-previous" : event.key === "ArrowRight" ? "review-next" : null;
+        var link = id && document.getElementById(id);
+        if (link) link.click();
+    });
+})();
+</script>
+{% endblock %}

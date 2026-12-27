@@ -1,12 +1,14 @@
 from django.urls import path
 
-from . import views
+from . import review, views
 
 app_name = "calendar"
 
 urlpatterns = [
     # Main calendar view
     path("", views.calendar_view, name="calendar"),
+    # Every post, one at a time, with notes
+    path("review/", review.review, name="review"),
     # Drag-and-drop reschedule
     path("reschedule/", views.reschedule_post, name="reschedule"),
     # Bulk selection actions (floating bar): draft / delete / publish
