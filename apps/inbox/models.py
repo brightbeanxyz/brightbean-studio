@@ -128,8 +128,11 @@ class InboxMessage(models.Model):
     def attachments(self):
         from providers.meta_messaging import normalize_attachments
 
-        extra = self.extra or {}
-        return normalize_attachments(extra.get("attachments", (extra.get("message") or {}).get("attachments", [])))
+        extra = self.extra if isinstance(self.extra, dict) else {}
+        # Facebook feed comments can store plain text in extra["message"].
+        message = extra.get("message")
+        nested = message.get("attachments", []) if isinstance(message, dict) else []
+        return normalize_attachments(extra.get("attachments", nested))
 
 
 class InboxReply(models.Model):
