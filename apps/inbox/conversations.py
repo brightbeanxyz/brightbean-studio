@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from .models import InboxMessage, InboxReply, InternalNote
@@ -71,6 +71,33 @@ def collapse_dm_conversations(qs):
         sender_handle=OuterRef("sender_handle"),
     ).filter(Q(received_at__gt=OuterRef("received_at")) | Q(received_at=OuterRef("received_at"), pk__gt=OuterRef("pk")))
     return qs.filter(~groupable_dm_q() | ~Exists(newer_in_conversation))
+
+
+def filter_archive_view(qs, workspace_id, *, archived=False):
+    """Separate active and archived rows, including DM conversations.
+
+    A new incoming DM reopens its conversation. Historical archived DMs
+    must not make that reopened conversation appear in both folders.
+    """
+    newest = (
+        InboxMessage.objects.filter(
+            workspace_id=workspace_id,
+            message_type=DM,
+            social_account_id=OuterRef("social_account_id"),
+            sender_handle=OuterRef("sender_handle"),
+        )
+        .order_by("-received_at", "-pk")
+        .values("status")[:1]
+    )
+    qs = qs.alias(latest_dm_status=Subquery(newest))
+    archived_status = InboxMessage.Status.ARCHIVED
+    if archived:
+        return qs.filter(status=archived_status).filter(
+            ~groupable_dm_q() | Q(latest_dm_status=archived_status)
+        )
+    return qs.exclude(status=archived_status).exclude(
+        groupable_dm_q() & Q(latest_dm_status=archived_status)
+    )
 
 
 def annotate_dm_conversations(messages, workspace) -> list:
