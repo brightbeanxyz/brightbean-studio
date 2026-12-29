@@ -1,4 +1,5 @@
 {% load humanize %}
+<span hidden aria-hidden="true" data-current-inbox-view="{{ current_view|default:'all' }}"></span>
 {% if inbox_messages %}
 {% for msg in inbox_messages %}
 {% include "inbox/partials/_message_row.html" with message=msg %}
