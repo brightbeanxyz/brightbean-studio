@@ -186,6 +186,8 @@ def inbox_feed(request, workspace_id):
 
     # View shortcuts
     view = request.GET.get("view", "all")
+    if view not in {"all", "mine", "unassigned"}:
+        view = "all"
     if view == "mine":
         qs = qs.filter(assigned_to=request.user)
     elif view == "unassigned":
@@ -269,7 +271,7 @@ def inbox_feed(request, workspace_id):
         },
     }
 
-    if request.htmx:
+    if request.htmx and request.headers.get("HX-History-Restore-Request") != "true":
         return render(request, "inbox/partials/_message_list.html", context)
     return render(request, "inbox/feed.html", context)
 
