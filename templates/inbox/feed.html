@@ -132,18 +132,30 @@
             <div class="flex items-center gap-1 bg-stone-50 rounded-full p-0.5">
                 <a href="{% url 'inbox:feed' workspace_id=workspace.id %}"
                    class="inbox-tab {% if current_view == 'all' %}active{% endif %}"
+                   data-inbox-view="all"
+                   {% if current_view == 'all' %}aria-current="page"{% endif %}
+                   hx-include="#inbox-filters input:not([name='view']),#inbox-filters select"
+                   hx-sync="#inbox-message-list:replace"
                    hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}?view=all"
                    hx-target="#inbox-message-list"
                    hx-swap="innerHTML"
                    hx-push-url="true">All</a>
                 <a href="{% url 'inbox:feed' workspace_id=workspace.id %}?view=mine"
                    class="inbox-tab {% if current_view == 'mine' %}active{% endif %}"
+                   data-inbox-view="mine"
+                   {% if current_view == 'mine' %}aria-current="page"{% endif %}
+                   hx-include="#inbox-filters input:not([name='view']),#inbox-filters select"
+                   hx-sync="#inbox-message-list:replace"
                    hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}?view=mine"
                    hx-target="#inbox-message-list"
                    hx-swap="innerHTML"
                    hx-push-url="true">My Queue</a>
                 <a href="{% url 'inbox:feed' workspace_id=workspace.id %}?view=unassigned"
                    class="inbox-tab {% if current_view == 'unassigned' %}active{% endif %}"
+                   data-inbox-view="unassigned"
+                   {% if current_view == 'unassigned' %}aria-current="page"{% endif %}
+                   hx-include="#inbox-filters input:not([name='view']),#inbox-filters select"
+                   hx-sync="#inbox-message-list:replace"
                    hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}?view=unassigned"
                    hx-target="#inbox-message-list"
                    hx-swap="innerHTML"
@@ -176,6 +188,17 @@
 
             <!-- Filters -->
             {% include "inbox/partials/_filter_bar.html" %}
+
+            <!-- Select all displayed inbox rows -->
+            <label class="flex items-center gap-2 px-4 py-2 border-b border-stone-100 text-sm text-stone-600 flex-shrink-0">
+                <input type="checkbox" aria-label="Select all displayed messages"
+                       class="w-3.5 h-3.5 rounded border-stone-300 text-orange-500 focus:ring-orange-200 cursor-pointer"
+                       :disabled="visibleIds.length === 0 || listBusy || bulkBusy"
+                       :checked="visibleIds.length > 0 && selectedCount === visibleIds.length"
+                       x-effect="$el.indeterminate = selectedCount > 0 && selectedCount < visibleIds.length"
+                       @change="toggleAll($event.target.checked)">
+                <span>Select all shown</span><span class="text-xs text-stone-400" x-text="'(' + visibleIds.length + ')'"></span>
+            </label>
 
             <!-- Message list (HTMX target) -->
             <div class="flex-1 overflow-y-auto" id="inbox-message-list">
@@ -226,20 +249,98 @@
 {% block extra_js %}
 <script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
 <script nonce="{{ request.csp_nonce }}">
-document.body.addEventListener('inboxSynced', () => {
-    htmx.ajax('GET', window.location.pathname + window.location.search, {
-        target: '#inbox-message-list',
-        swap: 'innerHTML',
-    });
-});
-
 function inboxController() {
     return {
         activePanel: 'list',
         selected: new Set(),
+        visibleIds: [],
+        listBusy: false,
+        bulkBusy: false,
+        lastFeedUrl: window.location.pathname + window.location.search,
         get selectedCount() { return this.selected.size; },
 
+        init() {
+            this.syncVisible();
+            this.syncView();
+            this.onListRequest = (event) => {
+                if (event.detail.target?.id !== 'inbox-message-list') return;
+                if (event.detail.requestConfig?.verb !== 'get') return;
+                this.listBusy = true;
+                this.closeBulk();
+            };
+            this.onListSwap = (event) => {
+                if (event.detail.target?.id !== 'inbox-message-list') return;
+                const responseURL = event.detail.xhr?.responseURL;
+                if (responseURL && event.detail.requestConfig?.verb === 'get') {
+                    const url = new URL(responseURL, window.location.origin);
+                    if (url.origin === window.location.origin && url.pathname === window.location.pathname) {
+                        this.lastFeedUrl = url.pathname + url.search;
+                    }
+                }
+                this.closeBulk();
+                this.syncVisible();
+                this.syncView();
+            };
+            this.onListDone = (event) => {
+                if (event.detail.target?.id !== 'inbox-message-list') return;
+                if (event.detail.requestConfig?.verb !== 'get') return;
+                this.listBusy = false;
+                this.syncVisible();
+            };
+            this.onInboxSynced = () => { if (!this.listBusy && !this.bulkBusy) this.refreshList(); };
+            document.body.addEventListener('htmx:beforeRequest', this.onListRequest);
+            document.body.addEventListener('htmx:afterSwap', this.onListSwap);
+            document.body.addEventListener('htmx:afterRequest', this.onListDone);
+            document.body.addEventListener('inboxSynced', this.onInboxSynced);
+            this.onHistoryRestore = () => {
+                this.lastFeedUrl = window.location.pathname + window.location.search;
+                this.syncView();
+                this.closeBulk();
+                this.syncVisible();
+            };
+            document.body.addEventListener('htmx:historyRestore', this.onHistoryRestore);
+        },
+
+        destroy() {
+            document.body.removeEventListener('htmx:beforeRequest', this.onListRequest);
+            document.body.removeEventListener('htmx:afterSwap', this.onListSwap);
+            document.body.removeEventListener('htmx:afterRequest', this.onListDone);
+            document.body.removeEventListener('inboxSynced', this.onInboxSynced);
+            document.body.removeEventListener('htmx:historyRestore', this.onHistoryRestore);
+        },
+
+        // The successful list response, not focus or the clicked link, owns the active queue.
+        syncView() {
+            const marker = document.querySelector('#inbox-message-list [data-current-inbox-view]');
+            const view = marker?.dataset.currentInboxView || 'all';
+            if (!['all', 'mine', 'unassigned'].includes(view)) return;
+            document.querySelectorAll('.inbox-tab[data-inbox-view]').forEach(tab => {
+                const active = tab.dataset.inboxView === view;
+                tab.classList.toggle('active', active);
+                if (active) tab.setAttribute('aria-current', 'page');
+                else tab.removeAttribute('aria-current');
+            });
+            const field = document.querySelector('#inbox-filters [name="view"]');
+            if (field) field.value = view;
+        },
+
+        syncVisible() {
+            this.visibleIds = Array.from(document.querySelectorAll('#inbox-message-list .inbox-row[id^="msg-"]'), row => row.id.slice(4));
+            this.selected = new Set(this.visibleIds.filter(id => this.selected.has(id)));
+        },
+
+        toggleAll(checked) {
+            if (this.listBusy || this.bulkBusy) return;
+            this.syncVisible();
+            this.selected = new Set(checked ? this.visibleIds : []);
+        },
+
+        refreshList() {
+            return htmx.ajax('GET', this.lastFeedUrl, {target: '#inbox-message-list', swap: 'innerHTML'});
+        },
+
         toggleSelect(id) {
+            if (this.listBusy || this.bulkBusy || !this.visibleIds.includes(id)) return;
             if (this.selected.has(id)) {
                 this.selected.delete(id);
             } else {
@@ -258,7 +359,11 @@ function inboxController() {
         },
 
         bulkAction(action) {
+            if (this.listBusy || this.bulkBusy) return;
+            this.syncVisible();
             const ids = Array.from(this.selected).join(',');
+            if (!ids) return;
+            this.bulkBusy = true;
 
             /* Build a hidden form and submit via HTMX */
             const container = document.createElement('div');
@@ -274,11 +379,15 @@ function inboxController() {
                 {
                     source: form,
                     target: '#inbox-message-list',
-                    swap: 'innerHTML',
+                    swap: 'none',
                 }
-            );
-            setTimeout(() => form.remove(), 100);
-            this.selected = new Set();
+            ).then(() => this.refreshList()).catch(error => {
+                console.error('Inbox bulk action or refresh failed', error);
+            }).finally(() => {
+                form.remove();
+                this.bulkBusy = false;
+            });
+            this.closeBulk();
         },
 
         selectMessage(id, url) {
