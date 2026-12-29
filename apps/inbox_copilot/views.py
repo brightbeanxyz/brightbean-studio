@@ -10,6 +10,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.inbox.models import InboxMessage
+from apps.members.decorators import require_permission
 from apps.social_accounts.models import SocialAccount
 
 from .models import Profile, Suggestion
@@ -106,6 +107,7 @@ def preferences(request, workspace_id):
 
 @login_required
 @never_cache
+@require_permission("reply_from_inbox")
 @require_POST
 @transaction.atomic
 def suggestion(request, workspace_id, message_id):
