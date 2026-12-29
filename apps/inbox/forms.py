@@ -48,6 +48,7 @@ class BulkActionForm(forms.Form):
             ("mark_read", "Mark as Read"),
             ("resolve", "Resolve"),
             ("archive", "Archive"),
+            ("restore", "Restore to Inbox"),
             ("assign", "Assign"),
         ]
     )
