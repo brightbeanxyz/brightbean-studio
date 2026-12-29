@@ -42,7 +42,19 @@
                     {% endif %}
                 </div>
             </div>
-            <div class="flex items-center gap-2 flex-shrink-0">
+            <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+                {% if message.status == 'archived' %}
+                <button type="button" class="px-3 py-1.5 text-xs font-semibold border border-stone-200 rounded-full hover:bg-stone-50"
+                        hx-post="{% url 'inbox:change_status' workspace_id=workspace.id message_id=message.id %}"
+                        hx-vals='{"status": "open"}' hx-target="#inbox-detail-panel" hx-swap="innerHTML">Restore to Inbox</button>
+                {% else %}
+                <button type="button" class="px-3 py-1.5 text-xs font-semibold border border-stone-200 rounded-full hover:bg-stone-50"
+                        hx-post="{% url 'inbox:change_status' workspace_id=workspace.id message_id=message.id %}"
+                        hx-vals='{"status": "archived"}' hx-target="#inbox-detail-panel" hx-swap="innerHTML">Archive</button>
+                <button type="button" class="px-3 py-1.5 text-xs font-semibold border border-stone-200 rounded-full hover:bg-stone-50"
+                        hx-post="{% url 'inbox:change_status' workspace_id=workspace.id message_id=message.id %}"
+                        hx-vals='{"status": "archived", "advance": "1"}' hx-target="#inbox-detail-panel" hx-swap="innerHTML">Archive &amp; next</button>
+                {% endif %}
                 <!-- Status dropdown -->
                 <div x-data="{ statusOpen: false }" class="relative">
                     <button @click="statusOpen = !statusOpen"
