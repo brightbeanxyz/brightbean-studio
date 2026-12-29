@@ -49,7 +49,7 @@
     </select>
 
     <!-- Status filter -->
-    <select name="status" class="filter-select"
+    <select name="status" class="filter-select" {% if current_view == "archive" %}disabled{% endif %}
             hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}"
             hx-target="#inbox-message-list"
             hx-swap="innerHTML"
@@ -60,7 +60,6 @@
         <option value="unread" {% if 'unread' in active_filters.status %}selected{% endif %}>Unread</option>
         <option value="open" {% if 'open' in active_filters.status %}selected{% endif %}>Open</option>
         <option value="resolved" {% if 'resolved' in active_filters.status %}selected{% endif %}>Resolved</option>
-        <option value="archived" {% if 'archived' in active_filters.status %}selected{% endif %}>Archived</option>
     </select>
 
     <!-- Sentiment filter -->
