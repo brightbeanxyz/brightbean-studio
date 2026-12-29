@@ -19,7 +19,7 @@ def recipient_id(message):
 
 
 def verified_timestamp(extra, received_at):
-    extra = extra or {}
+    extra = extra if isinstance(extra, dict) else {}
     if "platform_timestamp" in extra:
         return message_timestamp(extra["platform_timestamp"])
     if "timestamp" in extra:
@@ -89,8 +89,9 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
     )
     stamps = []
     for candidate in candidates:
-        extra = candidate["extra"] or {}
-        raw = extra.get("message") or {}
+        extra = candidate["extra"] if isinstance(candidate["extra"], dict) else {}
+        raw = extra.get("message")
+        raw = raw if isinstance(raw, dict) else {}
         if extra.get("is_echo") or raw.get("is_echo") or extra.get("is_deleted") or raw.get("is_deleted"):
             continue
         stamp = verified_timestamp(extra, candidate["received_at"])
