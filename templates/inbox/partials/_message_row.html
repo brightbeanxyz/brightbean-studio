@@ -1,5 +1,6 @@
 {% load humanize %}
 <div id="msg-{{ message.id }}"
+     data-detail-url="{% url 'inbox:message_detail' workspace_id=workspace.id message_id=message.id %}"
      class="inbox-row {% if message.list_status_unread or message.status == 'unread' %}is-unread{% endif %}"
      @click="selectMessage('{{ message.id }}', '{% url 'inbox:message_detail' workspace_id=workspace.id message_id=message.id %}')"
      role="button"
