@@ -46,8 +46,10 @@ def generate(key, context):
             return "error", ""
         choice = response.json()["choices"][0]
         body = choice["message"]["content"].strip()
-        if choice["finish_reason"] != "stop" or not 0 < len(body) <= 450 or re.search(
-            r"\bSKIP\b|https?://|@|\[removed\]", body, re.I
+        if (
+            choice["finish_reason"] != "stop"
+            or not 0 < len(body) <= 450
+            or re.search(r"\bSKIP\b|https?://|@|\[removed\]", body, re.I)
         ):
             return "review", ""
         return "ready", body

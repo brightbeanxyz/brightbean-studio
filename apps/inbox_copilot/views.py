@@ -26,15 +26,22 @@ def membership(request, workspace_id):
 
 class Preferences(forms.Form):
     key = forms.CharField(
-        label="OpenAI API key", max_length=512, required=False,
+        label="OpenAI API key",
+        max_length=512,
+        required=False,
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password", "class": "w-full"}),
     )
     accounts = forms.ModelMultipleChoiceField(
-        queryset=SocialAccount.objects.none(), widget=forms.CheckboxSelectMultiple,
+        queryset=SocialAccount.objects.none(),
+        widget=forms.CheckboxSelectMultiple,
     )
     instructions = forms.CharField(
-        label="Voice notes", max_length=400, required=False,
-        widget=forms.Textarea(attrs={"rows": 3, "class": "w-full", "placeholder": "Short, warm replies. Skip hashtags."}),
+        label="Voice notes",
+        max_length=400,
+        required=False,
+        widget=forms.Textarea(
+            attrs={"rows": 3, "class": "w-full", "placeholder": "Short, warm replies. Skip hashtags."}
+        ),
     )
     daily_limit = forms.IntegerField(label="Daily request limit (UTC)", min_value=1, max_value=100, initial=10)
     automatic = forms.BooleanField(label="Prepare drafts for new comments automatically", required=False)
@@ -63,8 +70,9 @@ def preferences(request, workspace_id):
     p = profiles.select_for_update().first()
     initial = {}
     if p:
-        initial = dict(accounts=p.accounts.all(), instructions=p.instructions,
-                       daily_limit=p.daily_limit, automatic=p.automatic)
+        initial = dict(
+            accounts=p.accounts.all(), instructions=p.instructions, daily_limit=p.daily_limit, automatic=p.automatic
+        )
     form = Preferences(request.POST if request.method == "POST" else None, initial=initial)
     form.fields["key"].required = not p
     form.fields["accounts"].queryset = SocialAccount.objects.for_workspace(member.workspace_id)
@@ -84,10 +92,16 @@ def preferences(request, workspace_id):
         p.accounts.set(data["accounts"])
         Suggestion.objects.filter(profile=p).delete()
         return redirect("inbox:copilot_settings", workspace_id=workspace_id)
-    return render(request, "inbox_copilot/settings.html", {
-        "workspace": member.workspace, "form": form, "connected": bool(p),
-        "status": blocked(p, timezone.now()) if p else "",
-    })
+    return render(
+        request,
+        "inbox_copilot/settings.html",
+        {
+            "workspace": member.workspace,
+            "form": form,
+            "connected": bool(p),
+            "status": blocked(p, timezone.now()) if p else "",
+        },
+    )
 
 
 @login_required

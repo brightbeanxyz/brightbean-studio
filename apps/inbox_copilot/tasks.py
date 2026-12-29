@@ -21,25 +21,33 @@ def blocked(p, now):
 
 @transaction.atomic
 def discover(p, now):
-    p = Profile.objects.select_for_update().defer("secret").filter(
-        pk=p.pk, automatic=True, enabled_at=p.enabled_at
-    ).first()
+    p = (
+        Profile.objects.select_for_update()
+        .defer("secret")
+        .filter(pk=p.pk, automatic=True, enabled_at=p.enabled_at)
+        .first()
+    )
     if not p or not can_reply(p.member) or blocked(p, now):
         return
-    comments = InboxMessage.objects.filter(
-        workspace_id=p.member.workspace_id,
-        social_account__in=p.accounts.all(),
-        message_type="comment",
-        status__in=["open", "unread"],
-        received_at__gte=max(p.enabled_at, now - timedelta(days=1)),
-        replies__isnull=True,
-    ).exclude(sentiment="negative").exclude(
-        pk__in=Suggestion.objects.filter(profile=p).values("message_id")
-    ).select_related("social_account").order_by("received_at")
+    comments = (
+        InboxMessage.objects.filter(
+            workspace_id=p.member.workspace_id,
+            social_account__in=p.accounts.all(),
+            message_type="comment",
+            status__in=["open", "unread"],
+            received_at__gte=max(p.enabled_at, now - timedelta(days=1)),
+            replies__isnull=True,
+        )
+        .exclude(sentiment="negative")
+        .exclude(pk__in=Suggestion.objects.filter(profile=p).values("message_id"))
+        .select_related("social_account")
+        .order_by("received_at")
+    )
     for message in comments[:10]:
         ok = eligible(p, message)
         Suggestion.objects.get_or_create(
-            profile=p, message=message,
+            profile=p,
+            message=message,
             defaults={"state": "queued" if ok else "dismissed", "fingerprint": fingerprint(message)},
         )
         if ok:
@@ -99,7 +107,7 @@ def process_copilot():
     for p in Profile.objects.only("id", "enabled_at").filter(automatic=True):
         discover(p, now)
     # Bound each run to one provider request on the general worker.
-    for pk, profile_id in Suggestion.objects.filter(state="queued").order_by("changed").values_list(
-        "pk", "profile_id"
-    )[:1]:
+    for pk, profile_id in (
+        Suggestion.objects.filter(state="queued").order_by("changed").values_list("pk", "profile_id")[:1]
+    ):
         process(pk, profile_id)

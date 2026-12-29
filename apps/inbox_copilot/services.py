@@ -42,14 +42,18 @@ def eligible(profile, message):
 
 
 def context(profile, message):
-    replies = InboxReply.objects.filter(
-        author_id=profile.member.user_id,
-        status="sent",
-        sent_at__isnull=False,
-        inbox_message__workspace_id=profile.member.workspace_id,
-        inbox_message__social_account_id=message.social_account_id,
-        inbox_message__message_type="comment",
-    ).order_by("-sent_at").values_list("body", flat=True)[:50]
+    replies = (
+        InboxReply.objects.filter(
+            author_id=profile.member.user_id,
+            status="sent",
+            sent_at__isnull=False,
+            inbox_message__workspace_id=profile.member.workspace_id,
+            inbox_message__social_account_id=message.social_account_id,
+            inbox_message__message_type="comment",
+        )
+        .order_by("-sent_at")
+        .values_list("body", flat=True)[:50]
+    )
     examples = list(dict.fromkeys(x[:260] for x in map(clean, replies) if x.strip() and "[removed]" not in x))
     post = message.related_post
     caption = ""
@@ -58,7 +62,9 @@ def context(profile, message):
     parent = message.parent_message
     parent_text = ""
     if (
-        parent and parent.message_type == "comment" and parent.workspace_id == message.workspace_id
+        parent
+        and parent.message_type == "comment"
+        and parent.workspace_id == message.workspace_id
         and parent.social_account_id == message.social_account_id
     ):
         parent_text = parent.body

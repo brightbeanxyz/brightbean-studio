@@ -31,8 +31,13 @@ def setup(user, organization, settings):
     p = Profile.objects.create(member=member, secret="test-credential", automatic=True)
     p.accounts.add(account)
     message = InboxMessage.objects.create(
-        workspace=ws, social_account=account, sender_name="Reader", body="Thanks!", received_at=timezone.now(),
-        platform_message_id="456", message_type="comment",
+        workspace=ws,
+        social_account=account,
+        sender_name="Reader",
+        body="Thanks!",
+        received_at=timezone.now(),
+        platform_message_id="456",
+        message_type="comment",
     )
     return p, message
 
@@ -82,8 +87,12 @@ def test_encryption_and_removal(setup, rf):
 def test_disabled_and_ineligible(setup, rf):
     p, msg = setup
     assert eligible(p, msg)
-    for field, value in [("message_type", "dm"), ("status", "archived"), ("sender_name", "Studio"),
-                         ("sentiment", "negative")]:
+    for field, value in [
+        ("message_type", "dm"),
+        ("status", "archived"),
+        ("sender_name", "Studio"),
+        ("sentiment", "negative"),
+    ]:
         original = getattr(msg, field)
         setattr(msg, field, value)
         assert not eligible(p, msg)
@@ -99,8 +108,12 @@ def test_examples(setup):
     p, msg = setup
     for kind, status, body in [("comment", "sent", "Hello!"), ("dm", "sent", "Private"), ("comment", "draft", "Draft")]:
         source = InboxMessage.objects.create(
-            workspace=msg.workspace, social_account=msg.social_account, sender_name="Reader",
-            platform_message_id=body, message_type=kind, received_at=timezone.now(),
+            workspace=msg.workspace,
+            social_account=msg.social_account,
+            sender_name="Reader",
+            platform_message_id=body,
+            message_type=kind,
+            received_at=timezone.now(),
         )
         InboxReply.objects.create(
             inbox_message=source, author=p.member.user, status=status, body=body, sent_at=timezone.now()

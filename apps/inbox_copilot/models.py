@@ -27,6 +27,4 @@ class Suggestion(models.Model):
     changed = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["profile", "message"], name="one_copilot_per_member_comment")
-        ]
+        constraints = [models.UniqueConstraint(fields=["profile", "message"], name="one_copilot_per_member_comment")]
