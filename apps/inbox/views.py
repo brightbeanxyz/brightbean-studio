@@ -1,5 +1,6 @@
 """Views for the Unified Social Inbox (F-3.1)."""
 
+import json
 import logging
 import uuid
 
@@ -27,6 +28,7 @@ from .conversations import (
     dm_conversation_filter,
     dm_item_starts_group,
     dm_thread_queryset,
+    filter_archive_view,
     group_dm_thread,
     sync_dm_thread_status,
 )
@@ -186,8 +188,13 @@ def inbox_feed(request, workspace_id):
 
     # View shortcuts
     view = request.GET.get("view", "all")
-    if view not in {"all", "mine", "unassigned"}:
+    statuses = _filter_values(request, "status")
+    # Preserve old bookmarks that explicitly asked for archived messages.
+    if statuses == [InboxMessage.Status.ARCHIVED] and view == "all":
+        view = "archive"
+    if view not in {"all", "mine", "unassigned", "archive"}:
         view = "all"
+    qs = filter_archive_view(qs, workspace.id, archived=view == "archive")
     if view == "mine":
         qs = qs.filter(assigned_to=request.user)
     elif view == "unassigned":
@@ -206,7 +213,7 @@ def inbox_feed(request, workspace_id):
     if types:
         qs = qs.filter(message_type__in=types)
 
-    statuses = _filter_values(request, "status")
+    statuses = [] if view == "archive" else [s for s in statuses if s != InboxMessage.Status.ARCHIVED]
     if statuses:
         qs = qs.filter(status__in=statuses)
 
@@ -571,7 +578,12 @@ def change_status(request, workspace_id, message_id):
         sync_dm_thread_status(message, message.status)
 
     context = _detail_context(workspace, message, actor=request.user)
-    return render(request, "inbox/partials/_message_panel.html", context)
+    response = render(request, "inbox/partials/_message_panel.html", context)
+    response["HX-Trigger-After-Swap"] = json.dumps(
+        {"inboxStatusChanged": {"advance": message.status == InboxMessage.Status.ARCHIVED
+                                and request.POST.get("advance") == "1"}}
+    )
+    return response
 
 
 # --- Sentiment Override ---
@@ -625,18 +637,16 @@ def bulk_action(request, workspace_id):
         qs.exclude(status=InboxMessage.Status.ARCHIVED).update(status=InboxMessage.Status.RESOLVED)
     elif action == "archive":
         qs.update(status=InboxMessage.Status.ARCHIVED)
+    elif action == "restore":
+        qs.update(status=InboxMessage.Status.OPEN)
     elif action == "assign" and value:
         membership = WorkspaceMembership.objects.filter(workspace=workspace, user_id=value).first()
         if membership:
             qs.update(assigned_to=membership.user)
 
-    # Re-fetch and return updated list
-    messages = _feed_page(
-        InboxMessage.objects.for_workspace(workspace.id).select_related("social_account", "assigned_to"), workspace
-    )
-
-    context = {"workspace": workspace, "inbox_messages": messages}
-    return render(request, "inbox/partials/_message_list.html", context)
+    # The controller reloads the current filtered URL after mutation, rather
+    # than returning an unfiltered list that could put archived rows back.
+    return HttpResponse(status=204)
 
 
 # --- Saved Replies ---
