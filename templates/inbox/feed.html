@@ -129,7 +129,7 @@
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-stone-200 flex-shrink-0">
         <div class="flex items-center gap-3 sm:gap-4">
             <h1 class="text-base font-semibold text-stone-900" style="letter-spacing: -0.01em;">Inbox</h1>
-            <div class="flex items-center gap-1 bg-stone-50 rounded-full p-0.5">
+            <div class="flex flex-wrap items-center gap-1 bg-stone-50 rounded-full p-0.5">
                 <a href="{% url 'inbox:feed' workspace_id=workspace.id %}"
                    class="inbox-tab {% if current_view == 'all' %}active{% endif %}"
                    data-inbox-view="all"
@@ -139,7 +139,7 @@
                    hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}?view=all"
                    hx-target="#inbox-message-list"
                    hx-swap="innerHTML"
-                   hx-push-url="true">All</a>
+                   hx-push-url="true">Inbox</a>
                 <a href="{% url 'inbox:feed' workspace_id=workspace.id %}?view=mine"
                    class="inbox-tab {% if current_view == 'mine' %}active{% endif %}"
                    data-inbox-view="mine"
@@ -160,6 +160,16 @@
                    hx-target="#inbox-message-list"
                    hx-swap="innerHTML"
                    hx-push-url="true">Unassigned</a>
+                <a href="{% url 'inbox:feed' workspace_id=workspace.id %}?view=archive"
+                   class="inbox-tab {% if current_view == 'archive' %}active{% endif %}"
+                   data-inbox-view="archive"
+                   {% if current_view == 'archive' %}aria-current="page"{% endif %}
+                   hx-include="#inbox-filters input:not([name='view']),#inbox-filters select:not([name='status'])"
+                   hx-sync="#inbox-message-list:replace"
+                   hx-get="{% url 'inbox:feed' workspace_id=workspace.id %}?view=archive"
+                   hx-target="#inbox-message-list"
+                   hx-swap="innerHTML"
+                   hx-push-url="true">Archive</a>
             </div>
         </div>
         <div class="flex items-center gap-2">
@@ -215,9 +225,10 @@
             <!-- Bulk action bar -->
             <div x-show="selectedCount > 0" x-cloak class="bulk-bar">
                 <span x-text="selectedCount + ' selected'"></span>
-                <button @click="bulkAction('mark_read')">Mark Read</button>
-                <button @click="bulkAction('resolve')">Resolve</button>
-                <button @click="bulkAction('archive')">Archive</button>
+                <button x-show="currentView !== 'archive'" @click="bulkAction('mark_read')">Mark Read</button>
+                <button x-show="currentView !== 'archive'" @click="bulkAction('resolve')">Resolve</button>
+                <button x-show="currentView !== 'archive'" @click="bulkAction('archive')">Archive</button>
+                <button x-show="currentView === 'archive'" @click="bulkAction('restore')">Restore to Inbox</button>
                 <button @click="closeBulk()" class="ml-auto" style="border: none;">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
                 </button>
@@ -252,6 +263,8 @@
 function inboxController() {
     return {
         activePanel: 'list',
+        currentView: 'all',
+        activeMessageId: null,
         selected: new Set(),
         visibleIds: [],
         listBusy: false,
@@ -292,6 +305,10 @@ function inboxController() {
             document.body.addEventListener('htmx:afterSwap', this.onListSwap);
             document.body.addEventListener('htmx:afterRequest', this.onListDone);
             document.body.addEventListener('inboxSynced', this.onInboxSynced);
+            this.onStatusChanged = event => this.refreshAfterStatus(event.detail?.advance === true).catch(error => {
+                console.error('Inbox status refresh failed', error);
+            });
+            document.body.addEventListener('inboxStatusChanged', this.onStatusChanged);
             this.onHistoryRestore = () => {
                 this.lastFeedUrl = window.location.pathname + window.location.search;
                 this.syncView();
@@ -306,6 +323,7 @@ function inboxController() {
             document.body.removeEventListener('htmx:afterSwap', this.onListSwap);
             document.body.removeEventListener('htmx:afterRequest', this.onListDone);
             document.body.removeEventListener('inboxSynced', this.onInboxSynced);
+            document.body.removeEventListener('inboxStatusChanged', this.onStatusChanged);
             document.body.removeEventListener('htmx:historyRestore', this.onHistoryRestore);
         },
 
@@ -313,7 +331,8 @@ function inboxController() {
         syncView() {
             const marker = document.querySelector('#inbox-message-list [data-current-inbox-view]');
             const view = marker?.dataset.currentInboxView || 'all';
-            if (!['all', 'mine', 'unassigned'].includes(view)) return;
+            if (!['all', 'mine', 'unassigned', 'archive'].includes(view)) return;
+            this.currentView = view;
             document.querySelectorAll('.inbox-tab[data-inbox-view]').forEach(tab => {
                 const active = tab.dataset.inboxView === view;
                 tab.classList.toggle('active', active);
@@ -322,6 +341,11 @@ function inboxController() {
             });
             const field = document.querySelector('#inbox-filters [name="view"]');
             if (field) field.value = view;
+            const status = document.querySelector('#inbox-filters select[name="status"]');
+            if (status) {
+                status.disabled = view === 'archive';
+                if (status.disabled) status.value = '';
+            }
         },
 
         syncVisible() {
@@ -381,7 +405,7 @@ function inboxController() {
                     target: '#inbox-message-list',
                     swap: 'none',
                 }
-            ).then(() => this.refreshList()).catch(error => {
+            ).then(() => this.refreshAfterStatus(false)).catch(error => {
                 console.error('Inbox bulk action or refresh failed', error);
             }).finally(() => {
                 form.remove();
@@ -390,7 +414,34 @@ function inboxController() {
             this.closeBulk();
         },
 
+        clearDetail() {
+            const panel = document.getElementById('inbox-detail-panel');
+            if (panel) {
+                panel.replaceChildren();
+                const empty = document.createElement('div');
+                empty.className = 'inbox-empty-detail';
+                empty.textContent = 'Select a message to view details';
+                panel.appendChild(empty);
+            }
+            this.activeMessageId = null;
+            this.activePanel = 'list';
+        },
+
+        async refreshAfterStatus(advance) {
+            const id = this.activeMessageId;
+            const index = this.visibleIds.indexOf(id);
+            await this.refreshList();
+            if (!id || this.activeMessageId !== id || this.visibleIds.includes(id)) return;
+            this.clearDetail();
+            if (advance && this.visibleIds.length) {
+                const nextId = this.visibleIds[Math.min(Math.max(index, 0), this.visibleIds.length - 1)];
+                const next = document.getElementById('msg-' + nextId);
+                if (next?.dataset.detailUrl) this.selectMessage(nextId, next.dataset.detailUrl);
+            }
+        },
+
         selectMessage(id, url) {
+            this.activeMessageId = id;
             /* Load detail panel via HTMX */
             htmx.ajax('GET', url, { target: '#inbox-detail-panel', swap: 'innerHTML' });
             /* Highlight active row */
