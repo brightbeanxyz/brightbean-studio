@@ -2,11 +2,15 @@
 
 from django.urls import path
 
+from apps.inbox_copilot import views as copilot
+
 from . import views
 
 app_name = "inbox"
 
 urlpatterns = [
+    path("copilot/", copilot.preferences, name="copilot_settings"),
+    path("<uuid:message_id>/copilot/", copilot.suggestion, name="copilot"),
     # Main inbox feed
     path("", views.inbox_feed, name="feed"),
     path("sync-status/", views.inbox_sync_status, name="sync_status"),

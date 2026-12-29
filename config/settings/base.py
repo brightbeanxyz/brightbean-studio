@@ -62,6 +62,7 @@ LOCAL_APPS = [
     "apps.calendar",
     "apps.publisher",
     "apps.notifications",
+    "apps.inbox_copilot",
     "apps.inbox",
     "apps.approvals",
     "apps.client_portal",

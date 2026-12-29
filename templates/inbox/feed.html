@@ -151,6 +151,9 @@
             </div>
         </div>
         <div class="flex items-center gap-2">
+            {% if request.workspace_membership.effective_permissions.reply_from_inbox %}
+            <a class="text-xs font-semibold" href="{% url 'inbox:copilot_settings' workspace_id=workspace.id %}">Copilot</a>
+            {% endif %}
             <a href="{% url 'inbox:saved_replies' workspace_id=workspace.id %}"
                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold text-stone-600 bg-white border border-stone-200 rounded-full hover:border-stone-300 hover:bg-stone-50 transition-all duration-150"
                title="Saved Replies">
