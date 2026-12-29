@@ -15,7 +15,7 @@ class InboxQueueTests(SimpleTestCase):
         # The real empty-state template reverses the connect-accounts URL.
         # Give it a valid, synthetic workspace UUID without creating any data.
         workspace = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000001"))
-        for view in ("all", "mine", "unassigned"):
+        for view in ("all", "mine", "unassigned", "archive"):
             for social_accounts in ([], [object()]):
                 with self.subTest(view=view, connected=bool(social_accounts)):
                     html = render_to_string("inbox/partials/_message_list.html", {
@@ -23,7 +23,7 @@ class InboxQueueTests(SimpleTestCase):
                         "inbox_messages": [], "social_accounts": social_accounts,
                     })
                     self.assertIn(f'data-current-inbox-view="{view}"', html)
-                    self.assertIn("Your inbox is empty", html)
+                    self.assertIn("Your archive is empty" if view == "archive" else "Your inbox is empty", html)
 
     @skipUnless(shutil.which("node"), "Node.js is required for the controller test")
     def test_tab_controller_and_filter_contract(self):
