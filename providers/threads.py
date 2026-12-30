@@ -382,10 +382,9 @@ class ThreadsProvider(SocialProvider):
                     platform=self.platform_name,
                     raw_response=item_body,
                 )
-            # Video children ingest asynchronously; wait before they are
-            # referenced by the carousel container.
-            if media_type == "VIDEO":
-                self._wait_for_container(access_token, item_id)
+            # Image and video children ingest asynchronously; wait before they
+            # are referenced by the carousel container.
+            self._wait_for_container(access_token, item_id)
             children_ids.append(item_id)
 
         # Step 2: Create carousel container

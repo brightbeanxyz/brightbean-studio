@@ -9,6 +9,7 @@ skips accounts whose ``oauth_refresh_token`` is empty.
 from unittest.mock import MagicMock, patch
 
 from providers.threads import LONG_LIVED_TOKEN_TTL, ThreadsProvider
+from providers.types import PostType, PublishContent
 
 CREDENTIALS = {"app_id": "th-id", "app_secret": "th-sec"}
 
@@ -82,3 +83,34 @@ class TestRefreshToken:
             "grant_type": "th_refresh_token",
             "access_token": "current-long-lived",
         }
+
+
+class TestCarouselPublish:
+    @patch.object(ThreadsProvider, "_request")
+    def test_image_carousel_children_are_waited_on_before_container(self, mock_request):
+        """Image carousel items ingest asynchronously like video; skipping the wait
+        leaves children IN_PROGRESS and Threads rejects the CAROUSEL container.
+        """
+        mock_request.side_effect = [
+            _response({"id": "child-1"}),
+            _response({"id": "child-2"}),
+            _response({"id": "carousel-1"}),
+            _response({"id": "published-1"}),
+        ]
+        provider = ThreadsProvider(CREDENTIALS)
+        with patch.object(provider, "_wait_for_container") as mock_wait:
+            provider.publish_post(
+                "token",
+                PublishContent(
+                    media_urls=[
+                        "https://cdn.example/one.jpg",
+                        "https://cdn.example/two.jpg",
+                    ],
+                    post_type=PostType.CAROUSEL,
+                    text="hello",
+                    extra={"user_id": "threads-user"},
+                ),
+            )
+
+        waited_ids = [call.args[1] for call in mock_wait.call_args_list]
+        assert waited_ids == ["child-1", "child-2", "carousel-1"]
