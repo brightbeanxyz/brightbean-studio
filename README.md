@@ -43,7 +43,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | **Media library** | Org- and workspace-scoped libraries with nested folders, auto-generated platform-optimized variants, alt text, and built-in Unsplash stock-photo search in the composer. |
 | **Client portal** | Passwordless 30-day magic-link access so clients can approve or reject posts without creating an account. |
 | **Notifications** | In-app, email, and webhook delivery with per-user preferences for every event type. |
-| **Security & ops** | Encrypted token & credential storage, Google SSO, Sentry support, and a 14-day org-deletion grace period for non-YouTube data. YouTube connections and copied API data are removed immediately when deletion is requested. 2FA (TOTP) is on the roadmap. |
+| **Security & ops** | Encrypted token & credential storage, Google and OpenID Connect SSO, Sentry support, and a 14-day org-deletion grace period for non-YouTube data. YouTube connections and copied API data are removed immediately when deletion is requested. 2FA (TOTP) is on the roadmap. |
 | **White-label friendly** | Per-workspace branding (logo, colors) and workspace defaults for hashtags, first comments, and posting templates. |
 
 ### A quick look
@@ -117,6 +117,7 @@ After deploying, set these environment variables in your platform's dashboard:
 | `EMAIL_HOST_PASSWORD` | No | SMTP password |
 | `GOOGLE_AUTH_CLIENT_ID` | No | For Google OAuth login. Get from [Google Cloud Console](https://console.cloud.google.com/) → Credentials. |
 | `GOOGLE_AUTH_CLIENT_SECRET` | No | Google OAuth secret |
+| `OIDC_SERVER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | No | Sign-in with your own OpenID Connect provider, see [Single Sign-On (OpenID Connect)](#single-sign-on-openid-connect) |
 | `CUSTOM_SIGNUP_URL` | No | Where "Sign up" links point, e.g. a waitlist or marketing page: the login page's link, the email sent when someone resets the password of an address with no account, and the redirect after an owner deletes their organization. Must be an `http(s)://` URL or a path starting with `/`. Default: the built-in `/accounts/signup/`. With `SIGNUP_MODE=open` that page stays open either way (so your page can link back to it); with `invite` or `closed`, everyone who may not sign up is redirected here instead (see [Restricting Sign-up](#restricting-sign-up)). People with a pending invite are sent to the built-in signup, since only it accepts the invite (except with `closed`, where invites cannot create accounts). |
 | `UNSPLASH_ACCESS_KEY` | No | Enables Unsplash stock-photo search in the composer. Create a free app at [unsplash.com/developers](https://unsplash.com/developers). |
 
@@ -337,7 +338,7 @@ SIGNUP_MODE=invite
 ```
 
 Applies to both the email form and social logins — guarding only the form
-would leave the provider callback open, since `SOCIALACCOUNT_AUTO_SIGNUP`
+would leave the provider callback open (Google and OpenID Connect), since `SOCIALACCOUNT_AUTO_SIGNUP`
 creates the account there without ever rendering the signup page.
 
 **Signing in is never affected**, including for users who authenticate
@@ -368,6 +369,40 @@ there.
 An unrecognised value stops the app at startup rather than falling back to
 a default — a typo that silently leaves sign-up open is the failure worth
 being loud about.
+
+### Single Sign-On (OpenID Connect)
+
+Studio can use any OpenID Connect provider for login: Keycloak, Authentik, Authelia, Zitadel, Entra ID and others.
+
+1. In your provider, create a confidential web client that uses the authorization code flow, and register `{APP_URL}/accounts/oidc/sso/login/callback/` as its redirect URI. PKCE is used. Outside `DEBUG`, the server URL must be `https://` (localhost excepted).
+2. Set the variables and restart:
+
+```bash
+OIDC_SERVER_URL=https://id.example.com/realms/main   # issuer or discovery URL
+OIDC_CLIENT_ID=brightbean
+OIDC_CLIENT_SECRET=...
+OIDC_PROVIDER_NAME=Company SSO                       # optional button label
+```
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `OIDC_SCOPES` | `openid profile email` | Requested scopes, space or comma separated |
+| `OIDC_AUTO_PROVISION` | `true` | `true`: new identities get an account, subject to `SIGNUP_MODE`. `false`: no account is created without a pending invitation (and none at all with `SIGNUP_MODE=closed`) |
+| `OIDC_LINK_BY_EMAIL` | `false` | Link to an existing account that has the same verified email address |
+| `OIDC_ALLOWED_DOMAINS` | empty | Only verified email addresses on these domains (exact match, no subdomains) |
+| `OIDC_REQUIRED_CLAIM` / `OIDC_REQUIRED_CLAIM_VALUE` | empty | The claim must equal the value, or contain it (list, or object keyed by role name). Read from the userinfo response and ID token |
+| `OIDC_FORM_ACTION_ORIGINS` | empty | Additional origins for the CSP `form-action` directive, see below |
+
+Things to know before you switch it on:
+
+- **`OIDC_AUTO_PROVISION=false` only covers this login.** The email signup form and Google follow `SIGNUP_MODE`, so set `SIGNUP_MODE=invite` too if your provider should be the only way in for new people. Someone without an account sees the "Sign-up is closed" page.
+- **Existing accounts are not linked automatically.** Their owners log in the way they used to and connect the provider once at `{APP_URL}/accounts/3rdparty/`.
+- **`OIDC_LINK_BY_EMAIL=true` links them for you**, when the provider sends `email_verified: true`. Turn this on only if your provider is authoritative for your users' email addresses and sign-up is not open to the public. Linking removes the local password ("Forgot your password?" sets a new one). Staff and superuser accounts are never linked this way.
+- **Email verification:** some providers leave `email_verified` out or send `false` by default (Entra ID, recent Authentik versions). Linking and `OIDC_ALLOWED_DOMAINS` need it; check the claim mapping.
+- **Changing providers:** links are stored by the `sub` claim, which is only unique within one provider. Before pointing `OIDC_SERVER_URL` at a different one, delete the existing `sso` social accounts in the Django admin.
+- **Redirects across hosts:** the browser only follows the login redirect to origins in the CSP. The one from `OIDC_SERVER_URL` is added automatically. If your provider sends the browser to another host (a separate authorization domain, or an upstream identity provider), list it in `OIDC_FORM_ACTION_ORIGINS`.
+- The restrictions apply to OpenID Connect logins only. Password and Google login stay as they are, and existing sessions are not ended when someone loses access at the provider.
+- Logging out of Studio does not log you out of the provider.
 
 ## Project Structure
 
@@ -886,7 +921,7 @@ Don't want to wire up your own client? The companion [brightbean-studio-agent](h
 | CSS | Tailwind CSS 4 via django-tailwind |
 | Database | PostgreSQL 16+ |
 | Background jobs | django-background-tasks (no Redis required) |
-| Auth | django-allauth (email + Google OAuth) |
+| Auth | django-allauth (email, Google OAuth, OpenID Connect) |
 | Media | Pillow (images), FFmpeg (video) |
 | Deployment | Docker, Gunicorn, Caddy |
 

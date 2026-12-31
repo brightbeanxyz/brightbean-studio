@@ -1,13 +1,16 @@
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.utils import filter_users_by_email
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from allauth.utils import build_absolute_uri
 from django.conf import settings
+from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect, render
+from django.urls import reverse
 
-from apps.accounts.models import OAuthConnection
-from apps.accounts.signup_links import custom_signup_url, mark_invite_lapsed, signup_allowed
+from apps.accounts.models import OAuthConnection, User
+from apps.accounts.signup_links import custom_signup_url, mark_invite_lapsed, pending_invite_email, signup_allowed
 from apps.common.mail import transactional
 
 
@@ -19,7 +22,59 @@ def _signup_refused_response(request):
     return render(request, "account/signup_closed.html")
 
 
-def create_account_under_invitation(request, save):
+def _is_oidc(sociallogin):
+    # The provider type, not our provider_id: apps added in the Django admin
+    # must not slip past the restrictions.
+    provider = sociallogin.provider
+    return provider is not None and provider.id == "openid_connect"
+
+
+def _claim_matches(claim, expected):
+    """Whether a claim equals ``expected``, or contains it (list, or object keyed by role)."""
+    if isinstance(claim, dict):
+        return claim.get(expected) not in (None, False)
+    if isinstance(claim, list):
+        return expected in claim
+    if isinstance(claim, bool):
+        claim = str(claim).lower()
+    return claim == expected
+
+
+def _oidc_refusal(sociallogin):
+    """Why this identity may not sign in (``OIDC_*`` restrictions), or None."""
+    data = sociallogin.account.extra_data
+    userinfo = data.get("userinfo") or {}
+    id_token = data.get("id_token") or {}
+    # OpenID Connect Core 5.3.2: userinfo about another subject must not be used.
+    if userinfo and id_token and userinfo.get("sub") != id_token.get("sub"):
+        return "The identity provider returned inconsistent user information."
+
+    if settings.OIDC_ALLOWED_DOMAINS:
+        domains = {e.email.rpartition("@")[2].lower() for e in sociallogin.email_addresses if e.verified}
+        if not domains & set(settings.OIDC_ALLOWED_DOMAINS):
+            return "Your account needs a verified email address from an allowed domain."
+
+    if settings.OIDC_REQUIRED_CLAIM:
+        claims = {**id_token, **userinfo}
+        if not _claim_matches(claims.get(settings.OIDC_REQUIRED_CLAIM), settings.OIDC_REQUIRED_CLAIM_VALUE):
+            return "Your account does not have access to this application."
+    return None
+
+
+def _oidc_account_exists(request, sociallogin):
+    """Tell the owner of a verified address how to connect an account that is not linked."""
+    if sociallogin.is_existing or sociallogin.state.get("process") == "connect":
+        return None
+    for address in sociallogin.email_addresses:
+        if address.verified and User.objects.filter(email__iexact=address.email).exists():
+            return (
+                "An account with this email address already exists. Log in to it another way, "
+                f"then connect your sign-in at {reverse('socialaccount_connections')}."
+            )
+    return None
+
+
+def create_account_under_invitation(request, save, *, invite_required=False):
     """Run ``save()``, which creates the account, as the single use of the visitor's invite.
 
     In invite mode the gate (``is_open_for_signup``) only *reads* the invitation,
@@ -32,7 +87,9 @@ def create_account_under_invitation(request, save):
 
     Re-entrant, because a social signup through the form saves via both adapters.
     """
-    if settings.SIGNUP_MODE != "invite" or getattr(request, "_creating_invited_account", False):
+    if not (settings.SIGNUP_MODE == "invite" or invite_required) or getattr(
+        request, "_creating_invited_account", False
+    ):
         return save()
 
     from apps.members.models import Invitation
@@ -116,14 +173,33 @@ class AccountAdapter(DefaultAccountAdapter):
 
 
 class SocialAccountAdapter(DefaultSocialAccountAdapter):
-    """Custom adapter that syncs Google social logins to OAuthConnection."""
+    """Applies the OIDC restrictions and syncs Google social logins to OAuthConnection."""
+
+    def can_authenticate_by_email(self, login, email):
+        """OIDC links ordinary accounts by their primary address, and only when enabled."""
+        if not _is_oidc(login):
+            return super().can_authenticate_by_email(login, email)
+        # Each OIDC app has to ask for it.
+        if login.provider.app.settings.get("email_authentication") is not True:
+            return False
+        return all(
+            user.email.lower() == email.lower() and not (user.is_staff or user.is_superuser)
+            for user in filter_users_by_email(email)
+        )
+
+    def is_open_for_signup(self, request, sociallogin):
+        if not super().is_open_for_signup(request, sociallogin):
+            return False
+        if _is_oidc(sociallogin) and not settings.OIDC_AUTO_PROVISION:
+            return pending_invite_email(request) is not None
+        return True
 
     def populate_user(self, request, sociallogin, data):
-        """Set user.name from Google profile (custom User model has 'name', not first/last)."""
+        """Set user.name from the provider profile (custom User model has 'name', not first/last)."""
         user = super().populate_user(request, sociallogin, data)
-        first_name = data.get("first_name", "")
-        last_name = data.get("last_name", "")
-        full_name = f"{first_name} {last_name}".strip()
+        first_name = data.get("first_name") or ""
+        last_name = data.get("last_name") or ""
+        full_name = f"{first_name} {last_name}".strip() or (data.get("name") or "").strip()
         if full_name and not user.name:
             user.name = full_name
         return user
@@ -131,14 +207,25 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
     def save_user(self, request, sociallogin, form=None):
         """Create OAuthConnection after saving a new social signup."""
         user = create_account_under_invitation(
-            request, lambda: super(SocialAccountAdapter, self).save_user(request, sociallogin, form)
+            request,
+            lambda: super(SocialAccountAdapter, self).save_user(request, sociallogin, form),
+            invite_required=_is_oidc(sociallogin) and not settings.OIDC_AUTO_PROVISION,
         )
         self._sync_oauth_connection(user, sociallogin)
         return user
 
     def pre_social_login(self, request, sociallogin):
-        """Sync OAuthConnection for returning users and auto-connected accounts."""
+        """Enforce the OIDC restrictions, then sync OAuthConnection for returning users.
+
+        Runs after the provider answered and before anyone is logged in, linked
+        or signed up, for new and existing accounts alike.
+        """
         super().pre_social_login(request, sociallogin)
+        if _is_oidc(sociallogin):
+            refusal = _oidc_refusal(sociallogin) or _oidc_account_exists(request, sociallogin)
+            if refusal:
+                messages.error(request, refusal)
+                raise ImmediateHttpResponse(redirect("account_login"))
         if sociallogin.is_existing:
             self._sync_oauth_connection(sociallogin.user, sociallogin)
 

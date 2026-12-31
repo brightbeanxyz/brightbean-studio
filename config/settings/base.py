@@ -3,6 +3,8 @@ from urllib.parse import urlparse
 
 import environ
 
+from .oidc import build_oidc_app, check_required_claim, form_action_origins, parse_domains
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env(
@@ -40,6 +42,7 @@ THIRD_PARTY_APPS = [
     "allauth.account",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
+    "allauth.socialaccount.providers.openid_connect",
     "django_htmx",
     "tailwind",
     "csp",
@@ -350,6 +353,27 @@ SOCIALACCOUNT_PROVIDERS = {
     },
 }
 
+# Generic OpenID Connect sign-in (see config/settings/oidc.py).
+_oidc_app = build_oidc_app(
+    server_url=env("OIDC_SERVER_URL", default="").strip(),
+    client_id=env("OIDC_CLIENT_ID", default="").strip(),
+    client_secret=env("OIDC_CLIENT_SECRET", default="").strip(),
+    name=env("OIDC_PROVIDER_NAME", default="").strip(),
+    scopes=env("OIDC_SCOPES", default="openid profile email"),
+    # Off by default: linking trusts both the existing account and the provider.
+    link_by_email=env.bool("OIDC_LINK_BY_EMAIL", default=False),
+    allow_http=DEBUG,
+)
+if _oidc_app:
+    SOCIALACCOUNT_PROVIDERS["openid_connect"] = {"APPS": [_oidc_app]}
+# False: an identity without an account is only let in with a pending invitation.
+OIDC_AUTO_PROVISION = env.bool("OIDC_AUTO_PROVISION", default=True)
+# Empty means no restriction. Checked on every OIDC login, not only the first.
+OIDC_ALLOWED_DOMAINS = parse_domains(env("OIDC_ALLOWED_DOMAINS", default=""))
+OIDC_REQUIRED_CLAIM = env("OIDC_REQUIRED_CLAIM", default="").strip()
+OIDC_REQUIRED_CLAIM_VALUE = env("OIDC_REQUIRED_CLAIM_VALUE", default="").strip()
+check_required_claim(OIDC_REQUIRED_CLAIM, OIDC_REQUIRED_CLAIM_VALUE)
+
 SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
 SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
 SOCIALACCOUNT_AUTO_SIGNUP = True
@@ -428,6 +452,13 @@ CSP_FORM_ACTION = (
     "https://www.pinterest.com",
     "https://www.tiktok.com",
 )
+# The login button posts a form that is redirected to the identity provider,
+# which form-action would otherwise block.
+if _oidc_app:
+    CSP_FORM_ACTION = (  # type: ignore[assignment]
+        *CSP_FORM_ACTION,
+        *form_action_origins(_oidc_app["settings"]["server_url"], env("OIDC_FORM_ACTION_ORIGINS", default="")),
+    )
 CSP_INCLUDE_NONCE_IN = ["script-src"]
 
 # Allow media/images from the storage domain in CSP

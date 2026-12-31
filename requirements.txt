@@ -5,7 +5,7 @@ psycopg[binary]>=3.1,<4.0
 gunicorn>=22.0,<23.0
 
 # Auth
-django-allauth[socialaccount]>=65.0,<66.0
+django-allauth[socialaccount]>=65.23.4,<66.0
 bcrypt>=4.2,<5.0
 
 # Background tasks
