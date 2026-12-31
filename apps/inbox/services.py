@@ -77,6 +77,7 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
     Raises if the platform refuses it, so the caller can avoid recording a
     reply as delivered when it never was.
     """
+    from apps.common import quota
     from apps.publisher.engine import _resolve_publish_credentials
 
     account = message.social_account
@@ -91,12 +92,13 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
         extra.setdefault("recipient_id", recipient)
 
     if message.message_type in _COMMENT_LIKE_TYPES:
-        result = provider.reply_to_comment(
-            access_token=account.oauth_access_token,
-            comment_id=message.platform_message_id,
-            text=body,
-            extra=extra,
-        )
+        with quota.booked_spend(account.platform, provider, "reply"):
+            result = provider.reply_to_comment(
+                access_token=account.oauth_access_token,
+                comment_id=message.platform_message_id,
+                text=body,
+                extra=extra,
+            )
     else:
         policy = reply_eligibility(message, origin=origin, actor=actor, credentials=credentials)
         if not policy["can_send"]:

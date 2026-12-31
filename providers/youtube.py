@@ -61,6 +61,14 @@ _ANALYTICS_VIDEO_FILTER_CHUNK = 500
 # reduction in quota spend for the per-post metrics sweep.
 _DATA_API_VIDEO_ID_CHUNK = 50
 
+# ``videos.batchGetStats``: the counts of up to 50 videos for 1 unit, from a
+# daily bucket of its own (10,000 units), so it leaves the regular pool alone.
+_BATCH_STATS_URL = f"{API_BASE}/videos:batchGetStats"
+_BATCH_STATS_PATH = urlsplit(_BATCH_STATS_URL).path
+
+# What a write costs in the regular pool; every read is 1 unit.
+_WRITE_UNITS = 50
+
 # How long to stand down after a per-second throttle (as opposed to a spent
 # daily quota). Long enough for a burst to clear, short enough that a momentary
 # spike doesn't cost the rest of the day's syncing.
@@ -106,13 +114,26 @@ def _quota_scope_for(url: str) -> str:
     Analytics sync because the Data API ran dry, or the inbox, analytics and
     health checks for the rest of the day because 100 uploads went out.
 
+    ``videos.batchGetStats`` has its own as well: its refusal must not stop the
+    readers of the regular pool, whose ``videos.list`` still answers.
+
     ``search.list`` has its own bucket too, but nothing here calls it.
     """
     if url.startswith(ANALYTICS_BASE):
         return "analytics"
-    if urlsplit(url).path.rstrip("/") == _VIDEOS_INSERT_PATH:
+    path = urlsplit(url).path.rstrip("/")
+    if path == _VIDEOS_INSERT_PATH:
         return "upload"
+    if path == _BATCH_STATS_PATH:
+        return "stats"
     return "data"
+
+
+def _data_units_for(method: str, url: str) -> int:
+    """What a request to ``url`` costs the regular Data API pool, in units."""
+    if _quota_scope_for(url) != "data" or not url.startswith((API_BASE, UPLOAD_BASE)):
+        return 0
+    return 1 if method.upper() == "GET" else _WRITE_UNITS
 
 
 class YouTubeMessageBatch(list[InboxMessage]):
@@ -125,6 +146,11 @@ class YouTubeMessageBatch(list[InboxMessage]):
 
 class YouTubeProvider(SocialProvider):
     """YouTube Data API v3 provider using Google OAuth 2.0."""
+
+    def _request(self, method: str, url: str, **kwargs) -> httpx.Response:
+        # Counted before the request: Google charges a refused one too.
+        self.data_units_spent += _data_units_for(method, url)
+        return super()._request(method, url, **kwargs)
 
     # ------------------------------------------------------------------
     # Metadata
@@ -778,10 +804,12 @@ class YouTubeProvider(SocialProvider):
     def get_post_metrics_batch(self, access_token: str, post_ids: list[str]) -> dict[str, PostMetrics]:
         """Per-video counts for many videos, 50 ids per request.
 
-        ``videos.list`` charges 1 quota unit whether it is asked for one id or
-        fifty, so asking one at a time spent 50x the quota it needed to. That
-        overspend is what put the daily budget within reach of a single bad
-        sync loop.
+        Read from ``videos.batchGetStats``, whose daily bucket nothing else
+        uses. Any id it does not answer with counts is asked again through
+        ``videos.list`` (1 unit of the regular pool for up to 50 ids) before it
+        is reported missing: the compliance check DELETES the post and comments
+        of a missing video, and only ``videos.list`` is known to return the
+        owner's private videos. A refused batch call falls back the same way.
 
         Videos the API omits (deleted, made private, not on this channel) are
         absent from the returned dict — never present with zeros, which would
@@ -793,18 +821,30 @@ class YouTubeProvider(SocialProvider):
         result: dict[str, PostMetrics] = {}
         for offset in range(0, len(post_ids), _DATA_API_VIDEO_ID_CHUNK):
             chunk = post_ids[offset : offset + _DATA_API_VIDEO_ID_CHUNK]
-            resp = self._request(
-                "GET",
-                f"{API_BASE}/videos",
-                access_token=access_token,
-                params={"part": "statistics", "id": ",".join(chunk)},
-            )
-            for item in resp.json().get("items", []) or []:
-                video_id = item.get("id")
-                if not video_id:
-                    continue
-                result[video_id] = self._post_metrics_from_statistics(item.get("statistics", {}) or {})
+            try:
+                items = self._video_items(access_token, _BATCH_STATS_URL, "id,statistics", chunk)
+            except TokenExpiredError:
+                raise
+            except (ProviderError, httpx.HTTPError, ValueError) as exc:
+                # A timeout or an unreadable answer counts too: ``videos.list``
+                # may work, and an unconfirmed copy is deleted after 29 days.
+                logger.warning("YouTube batchGetStats failed; asking videos.list instead: %s", exc)
+                items = {}
+            # An item without counts is no answer either.
+            found = {video_id: stats for video_id, stats in items.items() if stats}
+            unanswered = [video_id for video_id in dict.fromkeys(chunk) if video_id not in found]
+            if unanswered:
+                found.update(self._video_items(access_token, f"{API_BASE}/videos", "statistics", unanswered))
+            for video_id, stats in found.items():
+                result[video_id] = self._post_metrics_from_statistics(stats)
         return result
+
+    def _video_items(self, access_token: str, url: str, part: str, video_ids: list[str]) -> dict[str, dict]:
+        """Each returned video's ``statistics`` block, by id."""
+        resp = self._request("GET", url, access_token=access_token, params={"part": part, "id": ",".join(video_ids)})
+        return {
+            item["id"]: item.get("statistics") or {} for item in resp.json().get("items", []) or [] if item.get("id")
+        }
 
     @staticmethod
     def _post_metrics_from_statistics(stats: dict) -> PostMetrics:
