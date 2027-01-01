@@ -191,6 +191,57 @@ class TestNotificationViews:
         assert response.status_code == 200
         assert Notification.objects.filter(user=user, is_read=False).count() == 0
 
+    def test_mark_all_read_from_drawer_returns_the_drawer(self, client, user):
+        client.force_login(user)
+        Notification.objects.create(user=user, event_type=EventType.POST_APPROVED, title="From drawer")
+        response = client.post(
+            "/notifications/mark-all-read/",
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="notification-drawer-content",
+        )
+        assert response.status_code == 200
+        assert [t.name for t in response.templates][0] == "notifications/partials/drawer.html"
+        assert Notification.objects.filter(user=user, is_read=False).count() == 0
+
+    def test_mark_all_read_from_history_returns_the_history_list(self, client, user):
+        client.force_login(user)
+        Notification.objects.create(user=user, event_type=EventType.POST_APPROVED, title="Approved one")
+        Notification.objects.create(user=user, event_type=EventType.POST_FAILED, title="Failed one")
+        response = client.post(
+            "/notifications/mark-all-read/",
+            {"event_type": EventType.POST_APPROVED, "read_status": "", "page": "1"},
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="notification-history-list",
+        )
+        assert response.status_code == 200
+        assert [t.name for t in response.templates][0] == "notifications/partials/history_list.html"
+        content = response.content.decode()
+        # The list keeps the filter the page had, and nothing is unread any more.
+        assert "Approved one" in content
+        assert "Failed one" not in content
+        assert "Mark read" not in content
+        assert Notification.objects.filter(user=user, is_read=False).count() == 0
+
+    def test_mark_all_read_from_history_keeps_the_page(self, client, user):
+        client.force_login(user)
+        for i in range(35):
+            Notification.objects.create(user=user, event_type=EventType.POST_APPROVED, title=f"Item {i}")
+        response = client.post(
+            "/notifications/mark-all-read/",
+            {"page": "2"},
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="notification-history-list",
+        )
+        assert response.status_code == 200
+        assert response.context["page"] == 2
+        assert len(response.context["notifications"]) == 5
+
+    def test_notification_list_ignores_a_bad_page_number(self, client, user):
+        client.force_login(user)
+        response = client.get("/notifications/?page=abc")
+        assert response.status_code == 200
+        assert response.context["page"] == 1
+
     def test_notification_list_page(self, client, user):
         client.force_login(user)
         response = client.get("/notifications/")
