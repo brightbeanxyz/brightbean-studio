@@ -86,7 +86,7 @@ def _dispatch_to_platform(message: InboxMessage, body: str, *, origin=PROGRAMMAT
 
     # The messaging endpoints address a person, not a message, so carry the
     # sender's platform-scoped ID alongside the original payload.
-    extra = dict(message.extra or {})
+    extra = dict(message.extra) if isinstance(message.extra, dict) else {}
     recipient = recipient_id(message)
     if recipient:
         extra.setdefault("recipient_id", recipient)

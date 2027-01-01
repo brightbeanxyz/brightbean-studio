@@ -189,7 +189,8 @@ def _related_post_key(extra: dict | None) -> str:
     ``PlatformPost.platform_post_id``. Fall back to the raw id for providers
     that don't strip.
     """
-    return str((extra or {}).get("stored_post_id") or (extra or {}).get("post_id") or "")
+    extra = extra if isinstance(extra, dict) else {}
+    return str(extra.get("stored_post_id") or extra.get("post_id") or "")
 
 
 def resolve_related_posts(account, messages) -> dict[str, Any]:
@@ -742,15 +743,16 @@ class InboxSyncEngine:
     @transaction.atomic
     def _upsert_message(self, account, msg, notify=True, related_post_id=None):
         """Create or update an inbox message, deduplicating by platform_message_id."""
+        extra = msg.extra if isinstance(msg.extra, dict) else {}
         defaults = {
             "workspace": account.workspace,
             "sender_name": msg.sender_name,
-            "sender_handle": msg.extra.get("sender_handle", msg.sender_id),
-            "sender_avatar_url": msg.extra.get("sender_avatar_url", ""),
+            "sender_handle": extra.get("sender_handle", msg.sender_id),
+            "sender_avatar_url": extra.get("sender_avatar_url", ""),
             "body": msg.text,
             "message_type": msg.message_type,
             "received_at": msg.timestamp,
-            "extra": msg.extra,
+            "extra": extra,
         }
         if account.platform == "youtube":
             from apps.social_accounts.models import SocialAccount
@@ -784,8 +786,9 @@ class InboxSyncEngine:
             defaults=defaults,
         )
         if not created:
-            defaults["extra"] = {**(obj.extra or {}), **defaults["extra"]}
-            if (obj.extra or {}).get("is_deleted"):
+            old_extra = obj.extra if isinstance(obj.extra, dict) else {}
+            defaults["extra"] = {**old_extra, **defaults["extra"]}
+            if old_extra.get("is_deleted"):
                 defaults["body"] = ""
                 defaults["extra"].update(is_deleted=True, attachments=[])
             for key, value in defaults.items():
@@ -837,6 +840,7 @@ class InboxSyncEngine:
 
             for message in overdue_messages:
                 self._notify_sla_overdue(message, config)
+                message.extra = dict(message.extra) if isinstance(message.extra, dict) else {}
                 message.extra["sla_notified"] = True
                 message.save(update_fields=["extra"])
 

@@ -336,12 +336,12 @@ def resolve_recipient_id(extra: dict | None) -> str:
     Returns an empty string when the payload carries no sender, which callers
     treat as "cannot send" rather than guessing a recipient.
     """
-    extra = extra or {}
+    extra = extra if isinstance(extra, dict) else {}
     for key in _RECIPIENT_KEYS:
         value = extra.get(key)
         if isinstance(value, dict):
             value = value.get("id")
-        if value:
+        if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
             return str(value)
     return ""
 
