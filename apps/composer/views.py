@@ -4107,9 +4107,12 @@ def csv_preview(request, workspace_id):
     errors = []
     valid_count = 0
 
-    from apps.social_accounts.models import SocialAccount
+    from apps.social_accounts.models import PlatformCredential, SocialAccount
 
-    valid_platforms = {p[0].lower() for p in SocialAccount.Platform.choices}
+    valid_platforms = {p[0].lower() for p in PlatformCredential.Platform.choices}
+    import zoneinfo
+
+    preview_tz = zoneinfo.ZoneInfo(workspace.effective_timezone or "UTC")
     connected_accounts = set(
         SocialAccount.objects.for_workspace(workspace.id)
         .filter(connection_status=SocialAccount.ConnectionStatus.CONNECTED)
@@ -4129,6 +4132,21 @@ def csv_preview(request, workspace_id):
                     date_cls.fromisoformat(date_val)
                 except ValueError:
                     row_errors.append(f"Invalid date format '{date_val}' (expected YYYY-MM-DD)")
+                else:
+                    # A past date would be published straight away once
+                    # scheduled, so report it here instead (#307).
+                    from datetime import time as time_cls
+
+                    time_val = ""
+                    if "time" in mapping and mapping["time"] < len(row):
+                        time_val = row[mapping["time"]].strip()
+                    try:
+                        row_time = datetime.strptime(time_val, "%H:%M").time() if time_val else time_cls(9, 0)
+                    except ValueError:
+                        row_time = time_cls(9, 0)
+                    row_dt = datetime.combine(date_cls.fromisoformat(date_val), row_time).replace(tzinfo=preview_tz)
+                    if row_dt <= timezone.now():
+                        row_errors.append(f"Date '{date_val}' is in the past")
             else:
                 row_errors.append("Date is empty")
 
@@ -4234,6 +4252,10 @@ def csv_confirm_import(request, workspace_id):
                     naive_dt = datetime.combine(d, t)
                     post.scheduled_at = naive_dt.replace(tzinfo=tz)
                     initial_pp_status = "draft" if review_required else "scheduled"
+                    # Never schedule a row whose time has already passed: the
+                    # publisher would send it immediately (#307).
+                    if post.scheduled_at <= timezone.now():
+                        initial_pp_status = "draft"
 
             # First comment
             if "first_comment" in mapping and mapping["first_comment"] < len(row):
