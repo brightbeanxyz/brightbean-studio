@@ -629,7 +629,7 @@ class CsvImportPublishabilityTests(AccountScopeTestsBase):
 
     def _import(self, platforms):
         session = self.client.session
-        session[f"csv_import_{self.workspace.id}"] = {"rows": [["From the CSV", "2026-12-01", "10:00", platforms]]}
+        session[f"csv_import_{self.workspace.id}"] = {"rows": [["From the CSV", "2027-12-01", "10:00", platforms]]}
         session[f"csv_mapping_{self.workspace.id}"] = {"caption": 0, "date": 1, "time": 2, "platforms": 3}
         session.save()
         return self.client.post(reverse("composer:csv_confirm_import", kwargs={"workspace_id": self.workspace.id}))
