@@ -48,6 +48,11 @@ SERVE_MEDIA = True
 # Tests that want them set use the `settings` fixture.
 CUSTOM_SIGNUP_URL = ""
 SIGNUP_MODE = "open"
+SOCIALACCOUNT_PROVIDERS.pop("openid_connect", None)  # noqa: F405
+OIDC_AUTO_PROVISION = True
+OIDC_ALLOWED_DOMAINS = []
+OIDC_REQUIRED_CLAIM = ""
+OIDC_REQUIRED_CLAIM_VALUE = ""
 
 # Use simple static files storage in tests (no manifest/collectstatic needed)
 STORAGES["staticfiles"] = {  # noqa: F405

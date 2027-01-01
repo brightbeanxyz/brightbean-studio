@@ -6,7 +6,7 @@ link (the login page, the unknown-account email, the redirect after an owner
 deletes their org) to another page. With ``SIGNUP_MODE=open`` it only moves the
 links: ``/accounts/signup/`` stays open, so that page may send people back to
 it. With ``invite`` or ``closed``, anyone who may not sign up is also redirected
-there from the signup page and the Google callback (``apps.accounts.adapters``).
+there from the signup page and the social login callbacks (``apps.accounts.adapters``).
 """
 
 from django.conf import settings

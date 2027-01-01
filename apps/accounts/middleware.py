@@ -11,6 +11,8 @@ AUTH_RATE_LIMITED_PATHS = (
     "/accounts/signup/",
     "/accounts/password/reset/",
     "/accounts/password/reset/key/",
+    # Each attempt makes Studio fetch the provider's discovery document.
+    "/accounts/oidc/",
 )
 
 # Rate limit: 10 POST requests per minute per IP for auth endpoints
@@ -21,6 +23,7 @@ EXEMPT_PATH_PREFIXES = (
     "/accounts/accept-terms/",
     "/accounts/logout/",
     "/accounts/google/",
+    "/accounts/oidc/",
     "/accounts/3rdparty/",
     "/health/",
     "/static/",
