@@ -1445,7 +1445,8 @@ def _sync_one_account(account, on_date, now, *, cache, force_today=False, deadli
         candidates = _due_posts_for(account, now)
         due = [p for p in candidates if _post_cadence_due(p, now, platform=account.platform)]
         due = _fill_post_batch(due, candidates, batch_size=_post_batch_size(provider), now=now)
-        return _sync_account_posts(account, provider, access_token, due, on_date, deadline=deadline)
+        with quota.booked_spend(account.platform, provider, "analytics"):
+            return _sync_account_posts(account, provider, access_token, due, on_date, deadline=deadline)
     except QuotaExceededError as exc:
         _handle_quota_exhaustion(account, exc, key=key, scope=post_scope, cache=cache)
         return 0, 0, 0
@@ -1535,7 +1536,8 @@ def backfill_account_analytics(account_id: str, days: int | None = None) -> None
                 published_at__gte=now - timedelta(days=days),
             ).exclude(platform_post_id="")
         )
-        synced, failed, api_calls = _sync_account_posts(account, provider, access_token, posts, today)
+        with quota.booked_spend(account.platform, provider, "analytics"):
+            synced, failed, api_calls = _sync_account_posts(account, provider, access_token, posts, today)
     except QuotaExceededError as exc:
         _handle_quota_exhaustion(account, exc, key=key, scope=post_scope, cache=cache)
         return

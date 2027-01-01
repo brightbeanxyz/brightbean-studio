@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from django.db import transaction
@@ -244,6 +246,40 @@ def book_spend(platform: str, key: str, consumer: str, units: int, *, now: datet
     day = google_quota_day(now)
     row, _ = ProviderQuotaSpend.objects.get_or_create(platform=platform, credential_key=key, consumer=consumer, day=day)
     ProviderQuotaSpend.objects.filter(pk=row.pk).update(units=F("units") + units)
+
+
+def units_spent_by(provider) -> int:
+    """The shared-budget units this provider instance has spent so far."""
+    units = getattr(provider, "data_units_spent", 0)
+    return units if isinstance(units, int) else 0
+
+
+def book_units_since(platform: str, provider, consumer: str, before: int) -> None:
+    """Book what ``provider`` has spent since ``before``. Never raises.
+
+    The tally is bookkeeping: failing to write it must not fail the publish,
+    reply or check whose cost it records.
+    """
+    units = units_spent_by(provider) - before
+    if units <= 0:
+        return
+    try:
+        book_spend(platform, credential_key(getattr(provider, "credentials", None)), consumer, units)
+    except Exception:
+        logger.exception("Could not book %s %s units for %s", units, platform, consumer)
+
+
+@contextmanager
+def booked_spend(platform: str, provider, consumer: str) -> Iterator[None]:
+    """Book what ``provider`` spends inside the block, also when it raises.
+
+    A platform without a shared budget spends nothing, so callers need no check.
+    """
+    before = units_spent_by(provider)
+    try:
+        yield
+    finally:
+        book_units_since(platform, provider, consumer, before)
 
 
 def spent_today(platform: str, key: str, consumer: str, *, now: datetime | None = None) -> int:

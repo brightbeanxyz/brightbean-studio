@@ -14,7 +14,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from apps.common.quota import credential_key, trip_quota_block
+from apps.common.quota import book_spend, credential_key, trip_quota_block
 
 
 def _run(*args) -> str:
@@ -105,3 +105,13 @@ class TestQuotaStatusCommand:
         )
 
         assert "super-secret-client" not in _run()
+
+    def test_spend_lists_units_per_day_and_use(self):
+        book_spend("youtube", "client", "inbox", 7)
+        book_spend("youtube", "client", "publish", 50)
+        book_spend("youtube", "client", "compliance", 9, now=timezone.now() - timedelta(days=3))
+
+        output = _run("--spend", "2")
+
+        assert re.search(r"inbox\s+7\b", output) and re.search(r"publish\s+50\b", output), output
+        assert "compliance" not in output
