@@ -55,6 +55,11 @@ def permission_error(code=10):
     return APIError("Application does not have permission", status_code=400, raw_response={"error": {"code": code}})
 
 
+def not_enough_viewers_error():
+    message = "(#10) Not enough viewers for the media to show insights"
+    return APIError(message, status_code=400, raw_response={"error": {"code": 10, "message": message}})
+
+
 def test_new_credential_is_encrypted_and_does_not_replace_page(account):
     with connection.cursor() as cursor:
         cursor.execute(
@@ -209,6 +214,23 @@ def test_permission_failure_is_grant_aware(account, consent, reason, status):
     assert account.analytics_error_reason == reason
     assert account.analytics_status == status
     assert account.connection_status == "connected"
+
+
+def test_not_enough_viewers_does_not_change_account_status(account):
+    # A Story with too few viewers has no insights yet: Meta answers code 10, but that is not an access
+    # failure, so the account status stays as it was and no grant/token check runs.
+    record_status(account, SocialAccount.AnalyticsStatus.READY)
+    provider = provider_for(account)
+    record_failure(account, not_enough_viewers_error(), provider)
+    account.refresh_from_db()
+    assert account.analytics_status == "ready"
+    assert account.analytics_error_reason == ""
+    assert not account.analytics_needs_reconnect
+    provider.inspect_token.assert_not_called()
+    provider.get_user_granted_scopes.assert_not_called()
+    record_success(account)
+    account.refresh_from_db()
+    assert account.analytics_status == "ready"
 
 
 def test_legacy_page_with_granted_consent_needs_a_user_credential(account):
