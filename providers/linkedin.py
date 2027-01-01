@@ -603,6 +603,21 @@ class LinkedInProvider(SocialProvider):
                 return posts
             start += count
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """The post a comment was left on."""
+        from .inbox_context import linkedin_context
+
+        return linkedin_context(
+            self._request,
+            base_url=API_BASE,
+            access_token=access_token,
+            headers=LINKEDIN_HEADERS,
+            message_type=message_type,
+            extra=extra,
+            platform=self.platform_name,
+            encode=_encode_urn,
+        )
+
     def get_messages(
         self, access_token: str, since: datetime | None = None, *, deep: bool = False
     ) -> list[InboxMessage]:

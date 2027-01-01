@@ -82,11 +82,12 @@
             {% if starts_group %}{% include "inbox/partials/_chat_time.html" with at=timestamp %}{% endif %}
             <div class="flex justify-start">
                 <div class="max-w-[75%] min-w-0 rounded-2xl {% if starts_group %}rounded-tl-md{% endif %} px-3.5 py-2 bg-stone-100 text-stone-800" title="{{ timestamp|date:'N j, Y g:i A' }}">
+                    {% include "inbox/partials/_message_context.html" with context_items=item.context_items compact=True %}
                     {% if item.body %}<p class="text-[14px] leading-relaxed whitespace-pre-wrap break-words">{{ item.body }}</p>{% endif %}
                     {% if item.extra.is_deleted %}
                     <p class="text-sm text-stone-500 italic">This message was deleted by its sender.</p>
                     {% elif item.extra.is_unsupported %}
-                    <p class="text-sm text-stone-500 italic">This message contains media Instagram cannot provide.</p>
+                    <p class="text-sm text-stone-500 italic">Instagram doesn't pass this kind of message to other apps (for example a sticker, a voice message or a post from a private account). Open the conversation in Instagram to see it.</p>
                     {% endif %}
                     {% include "inbox/partials/_message_attachments.html" with attachments=item.attachments %}
                 </div>
@@ -98,7 +99,9 @@
             {% endif %}
             {% endfor %}
         </div>
+        {% if dm_app_link %}<p class="mt-3 text-[11px] text-stone-400">Something missing? <a href="{{ dm_app_link.1 }}" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">{{ dm_app_link.0 }}</a> shows the whole conversation.</p>{% endif %}
         {% else %}
+        {% include "inbox/partials/_message_context.html" with context_items=message.context_items %}
         <!-- Original message -->
         <div class="bg-stone-50 rounded-xl p-4 mb-4 border border-stone-100">
             <div class="flex items-center gap-2 mb-2">
@@ -112,7 +115,7 @@
             {% if message.extra.is_deleted %}
             <p class="text-sm text-stone-500">This message was deleted by its sender.</p>
             {% elif message.extra.is_unsupported %}
-            <p class="text-sm text-stone-500">This message contains media Instagram cannot provide.</p>
+            <p class="text-sm text-stone-500">Instagram doesn't pass this kind of message to other apps (for example a sticker, a voice message or a post from a private account). Open the conversation in Instagram to see it.</p>
             {% endif %}
             {% include "inbox/partials/_message_attachments.html" %}
         </div>

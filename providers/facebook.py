@@ -12,6 +12,7 @@ from .meta_accounts import fetch_me_accounts, page_can_publish
 from .meta_comments import parse_graph_time
 from .meta_insights import fetch_insights_safe, parse_insights_response
 from .meta_messaging import (
+    MESSENGER_DM_FIELDS,
     build_send_payload,
     dm_extra,
     merge_page_message_subscription,
@@ -873,6 +874,19 @@ class FacebookProvider(SocialProvider):
             raise failures[0]
         return messages
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """The post or parent comment an item answers, or what a DM shares."""
+        from .inbox_context import facebook_context
+
+        return facebook_context(
+            self._request,
+            base_url=BASE_URL,
+            access_token=access_token,
+            message_type=message_type,
+            extra=extra,
+            platform=self.platform_name,
+        )
+
     def _fetch_direct_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
         page_id = self.credentials.get("page_id", "me")
         params: dict = {}
@@ -894,7 +908,7 @@ class FacebookProvider(SocialProvider):
                 "GET",
                 f"{BASE_URL}/{convo_id}/messages",
                 access_token=access_token,
-                params={"fields": "id,message,from,created_time,attachments"},
+                params={"fields": MESSENGER_DM_FIELDS},
             )
             for msg in msg_resp.json().get("data", []):
                 sender = msg.get("from", {})

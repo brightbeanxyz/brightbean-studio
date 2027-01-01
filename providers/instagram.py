@@ -607,6 +607,20 @@ class InstagramProvider(SocialProvider):
             raise failures[0]
         return messages
 
+    def get_inbox_context(self, access_token: str, message_type: str, extra: dict | None = None) -> list[dict]:
+        """The post, parent comment, mention or story an item answers."""
+        from .inbox_context import instagram_context
+
+        return instagram_context(
+            self._request,
+            base_url=BASE_URL,
+            ig_user_id=str(self.credentials.get("ig_user_id") or ""),
+            access_token=access_token,
+            message_type=message_type,
+            extra=extra,
+            platform=self.platform_name,
+        )
+
     def _fetch_direct_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
         page_id = self.credentials.get("page_id")
         # Legacy comment-only connections can still sync their comments.

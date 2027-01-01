@@ -1,0 +1,26 @@
+{% comment %}What an inbox item answers: the post, the comment it replies to, the story, shared post or quoted message.
+compact=True draws it inside a DM chat bubble.{% endcomment %}
+{% if context_items %}
+<div class="{% if compact %}mb-1.5 space-y-1.5{% else %}mb-3 space-y-2{% endif %}" data-testid="inbox-context">
+    {% for ctx in context_items %}
+    <div class="rounded-xl border border-stone-200 bg-white {% if compact %}p-2{% else %}p-3{% endif %} {% if ctx.role == 'parent' or ctx.role == 'quoted' %}border-l-4 border-l-stone-300{% endif %}">
+        <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="text-[11px] font-semibold text-stone-500">{{ ctx.label }}{% if ctx.author %} · <span class="font-normal">{{ ctx.author }}</span>{% endif %}</span>
+            {% if ctx.link %}<a href="{{ ctx.link }}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-semibold text-stone-500 underline underline-offset-2 flex-shrink-0">Open</a>{% endif %}
+        </div>
+        <div class="flex gap-3 items-start">
+            {% if ctx.image %}
+            <a href="{{ ctx.link|default:ctx.image }}" target="_blank" rel="noopener noreferrer" class="flex-shrink-0"><img src="{{ ctx.image }}" loading="lazy" referrerpolicy="no-referrer" alt="" class="{% if compact %}w-12 h-12{% else %}w-16 h-16{% endif %} rounded-lg object-cover bg-stone-100"></a>
+            {% elif ctx.video %}
+            <video controls preload="none" class="w-24 max-h-40 rounded-lg flex-shrink-0" src="{{ ctx.video }}"></video>
+            {% endif %}
+            {% if ctx.text %}
+            <p class="text-[13px] text-stone-600 leading-relaxed whitespace-pre-wrap break-words line-clamp-6">{{ ctx.text }}</p>
+            {% elif not ctx.image and not ctx.video and ctx.link %}
+            <p class="text-[13px] text-stone-500 break-all">{{ ctx.link }}</p>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
