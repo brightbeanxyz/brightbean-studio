@@ -26,6 +26,8 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 ACCOUNTS_API = "https://mybusinessaccountmanagement.googleapis.com/v1"
 BUSINESS_INFO_API = "https://mybusinessbusinessinformation.googleapis.com/v1"
 POSTS_API = "https://mybusiness.googleapis.com/v4"
+#: Location fields read by ``get_profile``. ``locations.list`` requires a mask.
+LOCATION_READ_MASK = "name,title,storefrontAddress,phoneNumbers"
 
 
 class GoogleBusinessProvider(SocialProvider):
@@ -37,8 +39,9 @@ class GoogleBusinessProvider(SocialProvider):
     - ``client_secret``
 
     Optional:
-    - ``account_id`` – Google Business account ID
-    - ``location_id`` – Google Business location ID
+    - ``account_id`` – Google Business account (``accounts/123``)
+    - ``location_id`` – Google Business location (``locations/456``); the
+      publish engine sets it from the connected account
     """
 
     # Publishes from hosted URLs only — the platform fetches the media
@@ -165,44 +168,69 @@ class GoogleBusinessProvider(SocialProvider):
     # Account / location helpers
     # ------------------------------------------------------------------
 
-    def _get_account_id(self, access_token: str) -> str:
-        """Return the account ID from credentials or by listing accounts."""
-        if self.credentials.get("account_id"):
-            return self.credentials["account_id"]
-
+    def _list_accounts(self, access_token: str) -> list[str]:
+        """Return the resource names (``accounts/123``) the user can manage."""
         resp = self._request(
             "GET",
             f"{ACCOUNTS_API}/accounts",
             access_token=access_token,
         )
-        data = resp.json()
-        accounts = data.get("accounts", [])
+        return [a["name"] for a in resp.json().get("accounts", []) if a.get("name")]
+
+    def _list_locations(self, access_token: str, account_id: str) -> list[dict]:
+        """Return the locations of one account (first page, up to 100)."""
+        resp = self._request(
+            "GET",
+            f"{BUSINESS_INFO_API}/{account_id}/locations",
+            access_token=access_token,
+            # The Business Information API rejects locations.list without a
+            # readMask (400 INVALID_ARGUMENT, "read_mask: Field is required").
+            params={"readMask": LOCATION_READ_MASK, "pageSize": 100},
+        )
+        return resp.json().get("locations", [])
+
+    def _find_location(self, access_token: str, wanted: str | None = None) -> tuple[str, dict] | None:
+        """Return ``(account name, location)``, or None if no account has one.
+
+        Every account is checked, not just the first: the account Google lists
+        first is usually the user's personal one, while the business often
+        belongs to a location group (business account). With ``wanted`` (a
+        ``locations/123`` name) only that location matches.
+        """
+        configured = self.credentials.get("account_id")
+        accounts = [configured] if configured else self._list_accounts(access_token)
         if not accounts:
             raise PublishError(
                 "No Google Business accounts found",
                 platform=self.platform_name,
             )
-        # Return the first account's resource name (e.g. "accounts/123")
-        return accounts[0]["name"]
+        for account_id in accounts:
+            for location in self._list_locations(access_token, account_id):
+                if not wanted or location.get("name") == wanted:
+                    return account_id, location
+        return None
 
-    def _get_location_id(self, access_token: str, account_id: str) -> str:
-        """Return the location ID from credentials or by listing locations."""
-        if self.credentials.get("location_id"):
-            return self.credentials["location_id"]
+    def _post_parent(self, access_token: str) -> str:
+        """Return the v4 parent for local posts, ``accounts/{a}/locations/{l}``.
 
-        resp = self._request(
-            "GET",
-            f"{BUSINESS_INFO_API}/{account_id}/locations",
-            access_token=access_token,
-        )
-        data = resp.json()
-        locations = data.get("locations", [])
-        if not locations:
+        The v4 API needs the account in the path; the Business Information API
+        names a location ``locations/{l}`` without it.
+        """
+        account_id = self.credentials.get("account_id")
+        location_id = self.credentials.get("location_id")
+        if location_id and location_id.startswith("accounts/"):
+            return location_id
+        if account_id and location_id:
+            return f"{account_id}/{location_id}"
+        found = self._find_location(access_token, wanted=location_id)
+        if not found:
             raise PublishError(
                 "No locations found for Google Business account",
                 platform=self.platform_name,
+                retryable=False,
             )
-        return locations[0]["name"]
+        account_id, location = found
+        return f"{account_id}/{location['name']}"
 
     # ------------------------------------------------------------------
     # Profile
@@ -210,18 +238,9 @@ class GoogleBusinessProvider(SocialProvider):
 
     def get_profile(self, access_token: str) -> AccountProfile:
         """Fetch the Google Business account and primary location info."""
-        account_id = self._get_account_id(access_token)
-
-        resp = self._request(
-            "GET",
-            f"{BUSINESS_INFO_API}/{account_id}/locations",
-            access_token=access_token,
-        )
-        data = resp.json()
-        locations = data.get("locations", [])
-
-        if locations:
-            loc = locations[0]
+        found = self._find_location(access_token)
+        if found:
+            account_id, loc = found
             name = loc.get("title", loc.get("name", ""))
             address_obj = loc.get("storefrontAddress", {})
             address_lines = address_obj.get("addressLines", [])
@@ -231,9 +250,10 @@ class GoogleBusinessProvider(SocialProvider):
                 platform_id=loc.get("name", account_id),
                 name=name,
                 handle=None,
-                extra={"address": address, "phone": phone},
+                extra={"address": address, "phone": phone, "account_id": account_id},
             )
 
+        account_id = self.credentials.get("account_id") or self._list_accounts(access_token)[0]
         return AccountProfile(
             platform_id=account_id,
             name=account_id,
@@ -252,8 +272,7 @@ class GoogleBusinessProvider(SocialProvider):
                 retryable=False,
             )
 
-        account_id = self._get_account_id(access_token)
-        location_id = self._get_location_id(access_token, account_id)
+        parent = self._post_parent(access_token)
 
         # Determine topic type
         topic_type = content.extra.get("topic_type", "STANDARD")
@@ -278,7 +297,7 @@ class GoogleBusinessProvider(SocialProvider):
 
         resp = self._request(
             "POST",
-            f"{POSTS_API}/{location_id}/localPosts",
+            f"{POSTS_API}/{parent}/localPosts",
             access_token=access_token,
             json=body,
         )
