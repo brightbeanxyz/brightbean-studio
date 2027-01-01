@@ -1,0 +1,23 @@
+{% if message.message_type == 'comment' and request.workspace_membership.effective_permissions.reply_from_inbox and message.status != 'archived' and message.status != 'resolved' and not draft_replies %}
+<div x-show="mode === 'reply' && state !== 'off'" x-cloak class="mb-2 rounded-lg border border-stone-200 px-3 py-2 text-xs"
+ x-data="{state:'off', suggestion:'', busy:false, timer:null,
+ destroy(){clearTimeout(this.timer)},
+ async load(action){
+ if(this.busy)return;
+ clearTimeout(this.timer);this.busy=true;
+ try {
+ let res=await fetch('{% url 'inbox:copilot' workspace_id=workspace.id message_id=message.id %}',{method:'POST',headers:{'X-CSRFToken':'{{ csrf_token }}'},body:new URLSearchParams({action})});
+ if(!res.ok)throw Error();
+ let data=await res.json();
+ this.state=data.state;this.suggestion=data.body||'';
+ if(['working','queued'].includes(this.state) && this.$root.isConnected)this.timer=setTimeout(()=>this.load('read'),8000);
+ }catch(e){this.state='error';this.suggestion=''}finally{this.busy=false}
+ }}" x-init="load('read')">
+ <strong>✦ Copilot · Review only</strong>
+ <span role="status" x-text="({queued:'Draft requested',working:'Writing…',quota:'Check OpenAI billing or limits in settings.',credentials:'Check your API key in settings.',limit:'Daily limit reached.',throttled:'Wait ten minutes and retry.',review:'Personal reply recommended',error:'Could not draft',stale:'Comment changed',dismissed:'Dismissed'})[state] || ''"></span>
+ <p class="my-2 whitespace-pre-wrap" style="max-height:16vh;overflow:auto" x-text="suggestion"></p>
+ <button type="button" class="font-semibold mr-2" x-show="suggestion" :disabled="busy || !!replyText" @click="if(!replyText){replyText=suggestion;load('dismiss')}" x-text="replyText ? 'Clear your reply to use' : 'Use & edit'"></button>
+ <button type="button" class="mr-2" x-show="!['queued','working'].includes(state)" :disabled="busy" @click="load('draft')" x-text="suggestion ? 'Regenerate' : 'Draft reply'"></button>
+ <button type="button" x-show="!['idle','dismissed'].includes(state)" :disabled="busy" @click="load('dismiss')">Dismiss</button>
+</div>
+{% endif %}

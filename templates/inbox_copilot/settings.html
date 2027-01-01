@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Inbox Copilot · {{ workspace.name }}{% endblock %}
+{% block content %}
+<section class="max-w-xl mx-auto px-4 py-6 space-y-4">
+    <a class="text-sm underline" href="{% url 'inbox:feed' workspace_id=workspace.id %}">← Inbox</a>
+    <h1 class="text-2xl font-semibold">Inbox Copilot</h1>
+    <p>Draft public replies for {{ workspace.name }}. Only you see your suggestions. You edit and send each reply.</p>
+    {% if connected %}
+    <p role="status"><strong>Key saved.</strong> Leave the key blank to keep it. Saving resets pending suggestions.</p>
+    {% endif %}
+    {% if status %}
+    <p role="alert">Drafting paused.
+    {% if status == 'quota' %}Check your OpenAI project limits and billing, then save to resume.
+    {% elif status == 'credentials' %}Check the key and model permissions, then save to resume.
+    {% elif status == 'limit' %}Daily limit reached. Resets at midnight UTC.
+    {% else %}Provider unavailable or busy. Try again in ten minutes.{% endif %}</p>
+    {% endif %}
+    <form method="post" class="space-y-4 text-sm">
+        {% csrf_token %}
+        {% for field in form %}
+        <div class="space-y-1">
+            <div class="font-semibold">{{ field.label_tag }}</div>
+            {{ field }}{{ field.errors }}
+        </div>
+        {% endfor %}
+        <p>OpenAI charges your API project. Each draft may send the comment, parent comment, published caption,
+        voice notes and up to ten of your sent public replies from the same account to OpenAI.
+        Keep private details out of voice notes. Suggestions expire after 14 days.</p>
+        <p>Use a dedicated key on a server you trust. Server operators can access stored credentials.</p>
+        <button class="px-4 py-2 rounded-lg bg-stone-900 text-white" type="submit">Save Copilot settings</button>
+    </form>
+    {% if connected %}
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit" name="action" value="remove" class="text-sm text-red-700 underline">Remove key and delete my suggestions</button>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}
