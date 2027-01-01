@@ -2,8 +2,8 @@
 <div class="flex flex-col h-full">
     <!-- Message header -->
     <div class="px-5 py-4 border-b border-stone-100 flex-shrink-0">
-        <div class="flex {% if message.social_account.platform == 'youtube' %}flex-col sm:flex-row{% endif %} items-start justify-between gap-4">
-            <div class="flex items-center gap-3 min-w-0">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-3 [&>div:last-child]:ml-auto [&>div:last-child]:max-w-full [&>div:last-child]:flex-wrap [&>div:last-child]:justify-end">
+            <div class="flex grow basis-[340px] min-w-0 items-center gap-3">
                 {% if message.sender_avatar_url %}
                 <img src="{{ message.sender_avatar_url }}" alt="" class="w-10 h-10 rounded-full object-cover flex-shrink-0">
                 {% else %}
@@ -12,20 +12,20 @@
                 </div>
                 {% endif %}
                 <div class="min-w-0">
-                    <div class="flex {% if message.social_account.platform == 'youtube' %}flex-wrap{% endif %} items-center gap-2">
-                        <span class="text-sm font-semibold text-stone-900">{{ message.sender_name }}</span>
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span class="min-w-0 max-w-full truncate text-sm font-semibold text-stone-900" title="{{ message.sender_name }}">{{ message.sender_name }}</span>
                         {% if message.sender_handle %}
-                        <span class="text-[12px] text-stone-400">@{{ message.sender_handle }}</span>
+                        <span class="min-w-0 max-w-full truncate text-[12px] text-stone-400" title="@{{ message.sender_handle }}">@{{ message.sender_handle }}</span>
                         {% endif %}
                     </div>
-                    <div class="flex {% if message.social_account.platform == 'youtube' %}flex-wrap{% endif %} items-center gap-2 mt-0.5">
-                        <div class="flex items-center gap-1">
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                        <div class="flex min-w-0 max-w-full items-center gap-1 [&>svg]:shrink-0">
                             {% if message.social_account.platform == "youtube" %}
                             <a href="{% if message.extra.video_id %}https://www.youtube.com/watch?v={{ message.extra.video_id|urlencode }}{% else %}https://www.youtube.com/channel/{{ message.social_account.account_platform_id|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-semibold text-stone-500 underline underline-offset-2">YouTube</a>
                             {% else %}{% include "partials/_platform_icon.html" with platform=message.social_account.platform size="sm" %}{% endif %}
-                            <span class="text-[11px] text-stone-500">{{ message.social_account.account_name|default:message.social_account.account_handle }}</span>
+                            <span class="min-w-0 max-w-full truncate text-[11px] text-stone-500" title="{{ message.social_account.account_name|default:message.social_account.account_handle }}">{{ message.social_account.account_name|default:message.social_account.account_handle }}</span>
                         </div>
-                        <span class="text-[11px] text-stone-400">{{ message.received_at|date:"N j, Y g:i A" }}</span>
+                        <time class="whitespace-nowrap text-[11px] text-stone-500" datetime="{{ message.received_at|date:'c' }}">{{ message.received_at|date:"M j, Y" }} · {{ message.received_at|date:"g:i A" }}</time>
                     </div>
                     {% if dm_conversation %}
                     <!-- Conversation badges sit in the header: the thread opens scrolled to its end -->
