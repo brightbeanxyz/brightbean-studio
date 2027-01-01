@@ -51,6 +51,17 @@ CONNECTION_LINK_OAUTH_SESSION_KEY = "connection_link_oauth"
 OAUTH_STATE_MAX_AGE = 600  # 10 minutes
 MAX_OAUTH_INITIATIONS_PER_HOUR = 20
 
+# Platforms whose connect flow exists only inside the app (a pasted key, or a
+# connection made through a broker). The connection page has no form for them,
+# so offering them there sent the client to the OAuth endpoint, which crashed on
+# the provider's get_auth_url (NotImplementedError).
+CONNECTION_LINK_UNSUPPORTED_PLATFORMS = frozenset(
+    {
+        PlatformCredential.Platform.DEVTO,
+        PlatformCredential.Platform.REDDIT,
+    }
+)
+
 
 # ------------------------------------------------------------------
 # Helpers
@@ -266,7 +277,7 @@ def connection_page(request, token):
     org = workspace.organization
 
     # Get configured platforms
-    configured_platforms = _get_configured_platforms(org.id)
+    configured_platforms = _get_configured_platforms(org.id) - CONNECTION_LINK_UNSUPPORTED_PLATFORMS
 
     # Get accounts already connected via this link
     connected_usages = ConnectionLinkUsage.objects.filter(connection_link=link).select_related("social_account")
@@ -323,6 +334,8 @@ def connection_oauth_start(request, token):
         PlatformCredential.Platform.BLUESKY,
         PlatformCredential.Platform.MASTODON,
     ):
+        return redirect("onboarding:connection_page", token=token)
+    if platform in CONNECTION_LINK_UNSUPPORTED_PLATFORMS:
         return redirect("onboarding:connection_page", token=token)
 
     # Standard OAuth flow

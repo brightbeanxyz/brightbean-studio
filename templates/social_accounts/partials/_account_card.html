@@ -69,6 +69,10 @@ Usage: {% include "social_accounts/partials/_account_card.html" with account=acc
                     {% elif account.keeps_platform_grant_on_disconnect %}
                     This removes the account from BrightBean only. To revoke our access entirely,
                     remove BrightBean in Facebook &rsaquo; Settings &rsaquo; Apps and Websites.
+                    {% elif account.platform == "reddit" %}
+                    This removes the subreddit from BrightBean. The Reddit login behind it is deleted
+                    at Composio once no other subreddit here uses it. To withdraw access on Reddit
+                    as well, remove Composio in Reddit &rsaquo; Settings &rsaquo; Apps.
                     {% else %}
                     This removes the account from BrightBean only. To revoke our access entirely,
                     remove BrightBean in your {{ account.get_platform_display }} settings.

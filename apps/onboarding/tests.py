@@ -221,3 +221,34 @@ class TestConnectionLinkPageTokens:
             assert account.facebook_user_token_expires_at <= timezone.now() + timezone.timedelta(seconds=expiry_seconds)
             assert (account.token_expires_at is None) == promoted
             assert account.connection_status == "connected"
+
+
+@pytest.mark.django_db
+class TestConnectionLinkInAppOnlyPlatforms:
+    """DEV.to and Reddit connect through a flow only the app has.
+
+    DEV.to takes a pasted key and Reddit goes through a broker. Offering either
+    on the public connection page sent the client to the OAuth endpoint, where
+    the provider's get_auth_url raised NotImplementedError.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reddit_configured(self, settings):
+        settings.PLATFORM_CREDENTIALS_FROM_ENV = {"reddit": {"composio_api_key": "ak_test"}}
+
+    @pytest.mark.parametrize("platform", ["devto", "reddit"])
+    def test_not_offered_on_the_connection_page(self, client, connection_link, platform):
+        response = client.get(reverse("onboarding:connection_page", kwargs={"token": connection_link.token}))
+
+        assert response.status_code == 200
+        assert platform not in response.context["configured_platforms"]
+        assert "bluesky" in response.context["configured_platforms"]
+
+    @pytest.mark.parametrize("platform", ["devto", "reddit"])
+    def test_oauth_start_sends_them_back_to_the_page(self, client, connection_link, platform):
+        url = reverse("onboarding:connection_oauth_start", kwargs={"token": connection_link.token})
+
+        response = client.post(url, {"platform": platform})
+
+        assert response.status_code == 302
+        assert response.url == reverse("onboarding:connection_page", kwargs={"token": connection_link.token})

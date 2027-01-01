@@ -21,4 +21,6 @@ NO_ANALYTICS_PLATFORMS: dict[str, str] = {
     # AnalyticsPlatformConfig: a missing config row now reads as *enabled*, and
     # this is a capability gap, not an admin decision.
     "devto": ("Publishing to DEV.to is supported, but its analytics aren't wired up yet."),
+    # RedditProvider implements no metrics methods yet. Same reasoning as DEV.to above.
+    "reddit": ("Publishing to Reddit is supported, but its analytics aren't wired up yet."),
 }

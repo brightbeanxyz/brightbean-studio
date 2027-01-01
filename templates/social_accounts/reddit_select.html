@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block page_title %}Choose subreddits{% endblock %}
+{% block content %}
+<div class="max-w-2xl">
+    <!-- Header -->
+    <div class="mb-8">
+        <div class="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center mb-4">
+            {% include "social_accounts/partials/_platform_icon.html" with platform="reddit" size="6" %}
+        </div>
+        <h2 class="text-xl font-semibold text-stone-900">Choose subreddits</h2>
+        <p class="text-sm text-stone-500 mt-1">Connected as <strong class="text-stone-700">u/{{ username }}</strong>. Each subreddit becomes its own account here, and posts appear under that username.</p>
+    </div>
+
+    <form method="post" action="{% url 'social_accounts:select_subreddit' workspace_id=workspace_id %}">
+        {% csrf_token %}
+
+        {% if subreddits %}
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-400 mb-3">Subreddits you moderate</h3>
+        <div class="space-y-3 mb-8">
+            {% for sub in subreddits %}
+            <label class="flex items-center gap-4 p-4 bg-white rounded-xl border border-stone-200 transition-all duration-200 cursor-pointer hover:shadow-md hover:border-orange-200 has-[:checked]:border-orange-400 has-[:checked]:ring-2 has-[:checked]:ring-orange-100 has-[:checked]:bg-orange-50/30">
+                {# Never pre-checked, also when already connected: ticking re-runs the connect for that row. #}
+                <input type="checkbox" name="selected_subreddits" value="{{ sub.id }}"
+                       class="w-4 h-4 rounded border-stone-300 text-orange-500 focus:ring-orange-500 focus:ring-offset-0 cursor-pointer">
+
+                {% if sub.picture %}
+                <img src="{{ sub.picture }}" alt="" class="w-10 h-10 rounded-full object-cover ring-2 ring-stone-100">
+                {% else %}
+                <div class="w-10 h-10 rounded-full bg-stone-100 flex items-center justify-center text-stone-400">
+                    {% include "social_accounts/partials/_platform_icon.html" with platform="reddit" size="5" %}
+                </div>
+                {% endif %}
+
+                <div class="flex-1 min-w-0">
+                    <h3 class="text-sm font-semibold text-stone-900 truncate">{{ sub.handle }}</h3>
+                    {% if sub.name != sub.handle %}<p class="text-xs text-stone-400 truncate">{{ sub.name }}</p>{% endif %}
+                    {% if sub.already_connected %}
+                    <p class="text-xs text-emerald-600 mt-0.5">Already connected &middot; select to refresh</p>
+                    {% endif %}
+                </div>
+
+                {% if sub.followers_count %}
+                <span class="text-xs text-stone-400">{{ sub.followers_count }} member{{ sub.followers_count|pluralize }}</span>
+                {% endif %}
+            </label>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="mb-8">
+            <label for="other_subreddit" class="block text-sm font-semibold text-stone-700 mb-1.5">{% if subreddits %}Another subreddit{% else %}Subreddit{% endif %}</label>
+            <input type="text" id="other_subreddit" name="other_subreddit" value="{{ other }}" placeholder="r/name" autocomplete="off" spellcheck="false"
+                   class="w-full px-4 py-2.5 text-sm border-2 border-stone-200 rounded-xl bg-white text-stone-900 placeholder-stone-400 focus:border-orange-500 focus:ring-0 focus:outline-none transition-colors">
+            <p class="text-xs text-stone-400 mt-1.5">{% if subreddits %}Optional. {% else %}u/{{ username }} does not moderate a subreddit, so name the one to post to. {% endif %}Any subreddit u/{{ username }} may post in. Follow its rules on self-promotion: its moderators can remove posts and ban the account.</p>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <button type="submit" class="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-orange-500 rounded-full shadow-[0_4px_14px_rgba(249,115,22,0.28)] hover:bg-orange-600 transition-all duration-200 cursor-pointer">
+                Connect
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+            </button>
+            <a href="{% url 'social_accounts:connect' workspace_id=workspace_id %}" class="px-4 py-2.5 text-sm font-semibold text-stone-600 hover:text-stone-800 transition-colors">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}
