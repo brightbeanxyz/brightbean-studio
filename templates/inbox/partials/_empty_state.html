@@ -5,6 +5,10 @@
             <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
         </svg>
     </div>
+    {% if current_view == "archive" %}
+    <h3 class="text-sm font-semibold text-stone-800 mb-1">Your archive is empty</h3>
+    <p class="text-[13px] text-stone-500">Archived messages will appear here.</p>
+    {% else %}
     <h3 class="text-sm font-semibold text-stone-800 mb-1">Your inbox is empty</h3>
 
     {% if social_accounts %}
@@ -22,10 +26,11 @@
     </a>
     {% endif %}
 
+    {% endif %}
     {% if active_filters.q or active_filters.platform or active_filters.type or active_filters.status or active_filters.sentiment %}
     <div class="mt-4 pt-4 border-t border-stone-100">
         <p class="text-[12px] text-stone-400 mb-2">No messages match your current filters.</p>
-        <a href="{% url 'inbox:feed' workspace_id=workspace.id %}"
+        <a href="{% url 'inbox:feed' workspace_id=workspace.id %}?view={{ current_view|default:'all' }}"
            class="text-[12px] font-semibold hover:underline" style="color: var(--primary);">
             Clear all filters
         </a>
