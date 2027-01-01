@@ -406,6 +406,7 @@ class SocialAccount(models.Model):
         "google_business": 1500,
         "mastodon": 500,
         "devto": 25000,
+        "discord": 2000,
     }
 
     @property
@@ -462,6 +463,10 @@ class SocialAccount(models.Model):
             "caption_label": "Body (Markdown)",
             "supports_first_comment": False,
         },
+        "discord": {
+            "caption_label": "Message",
+            "supports_first_comment": False,
+        },
     }
 
     PLATFORM_FIELD_DEFAULTS = {
@@ -512,6 +517,9 @@ class SocialAccount(models.Model):
             PlatformCredential.Platform.LINKEDIN_COMPANY,
             PlatformCredential.Platform.MASTODON,
             PlatformCredential.Platform.INSTAGRAM_LOGIN,
+            # Disconnecting deletes the channel's webhook, which is all the
+            # access a Discord connection ever had.
+            PlatformCredential.Platform.DISCORD,
         }
 
     @property
@@ -569,6 +577,7 @@ class SocialAccount(models.Model):
             "google_business": "gb",
             "mastodon": "ma",
             "devto": "dv",
+            "discord": "dc",
         }
         return icons.get(self.platform, self.platform[:2])
 

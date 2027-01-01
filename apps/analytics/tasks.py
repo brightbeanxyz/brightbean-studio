@@ -125,7 +125,7 @@ BACKFILL_DAYS_PER_PLATFORM: dict[str, int] = {
     "threads": 90,
     "google_business": 90,
     "tiktok": 60,
-    # Bluesky / Mastodon / LinkedIn-Personal / DEV.to have no analytics surface
+    # Bluesky / Mastodon / LinkedIn-Personal / DEV.to / Discord have no analytics surface
     # — skip. LinkedIn only exposes share statistics for Organization URNs, not
     # personal Person URNs, regardless of granted scopes. Each of these must
     # also appear in ``NO_ANALYTICS_PLATFORMS``.
@@ -133,6 +133,7 @@ BACKFILL_DAYS_PER_PLATFORM: dict[str, int] = {
     "mastodon": 0,
     "linkedin_personal": 0,
     "devto": 0,
+    "discord": 0,
 }
 DEFAULT_BACKFILL_DAYS = 90
 

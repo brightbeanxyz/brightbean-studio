@@ -1,4 +1,5 @@
 import json
+import re
 
 from django import template
 from django.utils.html import escape
@@ -102,3 +103,56 @@ def ui_select(
         "placeholder": placeholder,
         "icon": icon,
     }
+
+
+# Inline styles, not Tailwind classes: the stylesheet is built from the
+# templates only, so a class that appears just here would not exist in it.
+_DISCORD_LINK_HTML = r'<span style="color:#00a8fc">\1</span>'
+_DISCORD_CODE_RE = re.compile(r"`([^`\n]+)`")
+_DISCORD_INLINE = (
+    (re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)"), _DISCORD_LINK_HTML),
+    (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), r"<strong>\1</strong>"),
+    (re.compile(r"__(?=\S)(.+?)(?<=\S)__"), r"<u>\1</u>"),
+    (re.compile(r"~~(?=\S)(.+?)(?<=\S)~~"), r"<s>\1</s>"),
+    (re.compile(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])"), r"<em>\1</em>"),
+    (re.compile(r"(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])"), r"<em>\1</em>"),
+    (re.compile(r"(?<![\w/\">])(https?://[^\s<]+)"), _DISCORD_LINK_HTML),
+)
+_DISCORD_PING_RE = re.compile(r"(?<!\w)@(everyone|here)\b")
+_DISCORD_HEADING_RE = re.compile(r"^(#{1,3}) +(.+)$")
+_DISCORD_PING_HTML = r'<span style="border-radius:3px;background:rgba(88,101,242,.4);padding:0 2px;font-weight:500;color:#c9cdfb">@\1</span>'
+_DISCORD_CODE_HTML = '<code style="border-radius:3px;background:#1e1f22;padding:0 4px;font-size:12px">{}</code>'
+
+
+@register.filter
+def discord_preview(value, pings=False):
+    """Render a message roughly as Discord will show it, for the composer preview.
+
+    Covers what people use in an announcement: bold, italic, underline,
+    strikethrough, inline code, headings, links and, when ``pings`` is true,
+    @everyone and @here. The text is escaped first and only fixed tags are
+    added around it, so nothing the author typed reaches the page as markup.
+    """
+    lines = []
+    for raw_line in str(value or "").replace("\x00", "").split("\n"):
+        heading = _DISCORD_HEADING_RE.match(raw_line)
+        text = heading.group(2) if heading else raw_line
+        # Code spans are set aside so their contents are left alone.
+        spans: list[str] = []
+
+        def stash(match, spans=spans):
+            spans.append(match.group(1))
+            return f"\x00{len(spans) - 1}\x00"
+
+        html = str(escape(_DISCORD_CODE_RE.sub(stash, text)))
+        for pattern, replacement in _DISCORD_INLINE:
+            html = pattern.sub(replacement, html)
+        if pings:
+            html = _DISCORD_PING_RE.sub(_DISCORD_PING_HTML, html)
+        for index, span in enumerate(spans):
+            html = html.replace(f"\x00{index}\x00", _DISCORD_CODE_HTML.format(escape(span)))
+        if heading:
+            size = {1: 17, 2: 15, 3: 14}[len(heading.group(1))]
+            html = f'<span style="font-size:{size}px;font-weight:700;color:#fff">{html}</span>'
+        lines.append(html)
+    return mark_safe("\n".join(lines))  # noqa: S308 - escaped above; only fixed tags are added

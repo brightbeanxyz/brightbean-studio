@@ -368,6 +368,17 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
                 "thumbnail_asset_id": thumb_id,
             }
 
+        elif account.platform == "discord" and f"discord_panel_{acc_id}" in request.POST:
+            # Gated on the panel marker like Facebook's, so a save from outside
+            # the composer cannot wipe options it never rendered. Merged into
+            # what is there: a published row also holds the message's link.
+            pp.platform_extra = {
+                **(pp.platform_extra or {}),
+                "discord_allow_mentions": request.POST.get(f"discord_allow_mentions_{acc_id}") == "true",
+                "discord_silent": request.POST.get(f"discord_silent_{acc_id}") == "true",
+                "discord_suppress_embeds": request.POST.get(f"discord_suppress_embeds_{acc_id}") == "true",
+            }
+
         elif account.platform == "pinterest":
             board_id = request.POST.get(f"pin_board_id_{acc_id}", "").strip()
             if not board_id:
@@ -1972,9 +1983,19 @@ def preview(request, workspace_id):
                 and len(account_media) == 1
                 and account_media[0]["media_type"] in ("image", "video")
             )
+            discord_preview = None
+            if account.platform == "discord":
+                from apps.social_accounts.discord_views import posting_identity
+
+                discord_preview = {
+                    **posting_identity(account),
+                    # Only a ticked "Ping" makes @everyone and @here real mentions.
+                    "pings": request.POST.get(f"discord_allow_mentions_{account.id}") == "true",
+                }
             previews.append(
                 {
                     "account": account,
+                    "discord": discord_preview,
                     "title": effective_title,
                     "caption": effective_caption,
                     "first_comment": first_comment,

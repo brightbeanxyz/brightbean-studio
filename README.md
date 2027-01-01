@@ -79,6 +79,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | <img src="https://api.iconify.design/logos/google-icon.svg" width="16" height="16"> Google Business Profile | ✓ | — | — | ✓ |
 | <img src="https://cdn.simpleicons.org/mastodon" width="16" height="16"> Mastodon | ✓ | ✓ | — | — |
 | <img src="https://cdn.simpleicons.org/devdotto/000000" width="16" height="16"> DEV.to | ✓ | — | — | — |
+| <img src="https://cdn.simpleicons.org/discord" width="16" height="16"> Discord | ✓ | — | — | — |
 
 ---
 
@@ -741,6 +742,35 @@ No developer app registration needed. Users connect by entering a personal **API
 3. Copy the generated key and paste it when connecting your account in Brightbean Studio
 
 Posts publish as DEV.to articles (title + Markdown body). The key can be revoked at any time from the same settings page.
+
+### Discord
+
+Posts go to one channel of a Discord server. Connecting a channel creates a webhook for it, so there is no bot to add to the server and nothing for Discord to review.
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and create a **New Application**. Its name and icon are what people see on Discord's consent screen.
+2. Under **OAuth2**, add both redirect URIs:
+   ```
+   {APP_URL}/social-accounts/callback/discord/
+   {APP_URL}/onboarding/connect/callback/discord/
+   ```
+   The second is used when a client connects through a connection link.
+3. Copy the **Client ID** and reset and copy the **Client Secret** (both under **OAuth2**). No bot, no scopes to tick and no installation settings are needed.
+4. Set the environment variables:
+   ```
+   PLATFORM_DISCORD_CLIENT_ID=your-client-id
+   PLATFORM_DISCORD_CLIENT_SECRET=your-client-secret
+   ```
+
+To connect a channel, choose **Discord** on the connect page. Discord asks which server and which channel; the person connecting needs the **Manage Webhooks** permission there. Back in Brightbean Studio, type the channel's name once (Discord reports the server but not the channel's name). Each connected channel is a separate account, so repeat this for every channel you post to.
+
+Good to know:
+
+- **What is posted:** the message text (up to 2,000 characters, Discord formatting such as `**bold**` works) and up to 10 images or videos as attachments. Discord accepts 20 MB per file by default, more on boosted servers.
+- **Who it is posted as:** the webhook's name and picture. They start as the server's name and icon. Change the name on the channel's settings page here, and the picture in Discord under **Server Settings → Integrations → Webhooks**.
+- **Mentions:** `@everyone`, `@here` and role mentions only notify people when the post's **Ping** option is ticked in the composer. To mention a role, write `<@&ROLE_ID>`.
+- **Forum channels:** each post opens a new thread, titled with the post's title or its first line.
+- **Not supported:** publishing an announcement to the servers that follow the channel (that needs a bot), reading replies or reactions, and analytics.
+- **Disconnecting** deletes the webhook in Discord. Deleting the webhook in Discord instead breaks the connection; reconnect the channel to fix it.
 
 ## Inbox: Backfill Historical Messages
 

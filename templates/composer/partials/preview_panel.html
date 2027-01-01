@@ -1,3 +1,4 @@
+{% load common_extras %}
 {% comment %}
 Preview Panel - platform-specific post previews.
 Context: previews (list of dicts with account, title, caption, first_comment, char_count, char_limit, is_over_limit, truncated_caption, needs_title, media_items, has_media_override, is_story), media_items, workspace.
@@ -538,6 +539,50 @@ Each preview renders its own media_items: the account's own media when it has so
                     <div class="w-6 h-6 rounded-full bg-[#E60023] flex items-center justify-center text-[9px] font-bold text-white">{{ p.account.account_name|default:p.account.account_handle|make_list|first|upper }}</div>
                     {% endif %}
                     <span class="text-[11px] font-medium text-stone-600">{{ p.account.account_name|default:p.account.account_handle }}</span>
+                </div>
+            </div>
+        </div>
+
+        {% elif p.account.platform == "discord" %}
+        {# ─── Discord ─── a message in the channel, dark like the app. p.discord holds the webhook's name and picture. #}
+        <div class="bg-[#313338] p-3">
+            <div class="text-[11px] font-semibold text-[#949ba4] mb-2.5 truncate">{{ p.account.account_name }}{% if p.account.account_handle %} &middot; {{ p.account.account_handle }}{% endif %}</div>
+            <div class="flex gap-2.5">
+                {% if p.discord.avatar_url %}
+                <img src="{{ p.discord.avatar_url }}" class="w-9 h-9 rounded-full object-cover flex-shrink-0" alt="">
+                {% else %}
+                <div class="w-9 h-9 rounded-full bg-[#5865F2] flex items-center justify-center text-xs font-bold text-white flex-shrink-0">{{ p.discord.name|default:p.account.account_name|cut:"#"|make_list|first|upper }}</div>
+                {% endif %}
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-1.5 mb-0.5">
+                        <span class="text-[13px] font-semibold text-white truncate">{{ p.discord.name|default:p.account.account_name }}</span>
+                        <span class="flex-shrink-0 px-1 rounded-[3px] bg-[#5865F2] text-[9px] font-semibold text-white leading-[14px]">APP</span>
+                        <span class="flex-shrink-0 text-[10px] text-[#949ba4]">Today</span>
+                    </div>
+                    {% if p.caption %}
+                    <div class="text-[13px] text-[#dbdee1] leading-relaxed whitespace-pre-wrap break-words">{{ p.truncated_caption|truncatechars:600|discord_preview:p.discord.pings }}</div>
+                    {% elif not media_items %}
+                    <div class="text-[13px] text-[#949ba4] italic">Message {{ p.account.account_name }}</div>
+                    {% endif %}
+                    {% if media_items %}
+                    <div class="mt-2 grid gap-1 {% if media_items|length > 1 %}grid-cols-2{% else %}grid-cols-1{% endif %} rounded-lg overflow-hidden" style="max-width: 260px;">
+                        {% for m in media_items|slice:":4" %}
+                        <div class="relative bg-black" style="aspect-ratio: {% if media_items|length > 1 %}1/1{% else %}16/9{% endif %};">
+                            {% if m.is_video %}
+                            <video src="{{ m.url }}#t=0.5" class="w-full h-full object-cover" muted preload="metadata"></video>
+                            {% else %}
+                            <img src="{{ m.url }}" class="w-full h-full object-cover" alt="">
+                            {% endif %}
+                            {% if forloop.last and media_items|length > 4 %}
+                            <div class="absolute inset-0 bg-black/60 flex items-center justify-center text-sm font-semibold text-white">+{{ media_items|length|add:"-4" }}</div>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% if media_items|length > 10 %}
+                    <div class="mt-1.5 text-[11px] font-medium text-[#f0b232]">Discord allows up to 10 attachments on a message.</div>
+                    {% endif %}
+                    {% endif %}
                 </div>
             </div>
         </div>

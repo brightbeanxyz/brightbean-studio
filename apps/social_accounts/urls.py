@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import discord_views, views
 
 app_name = "social_accounts"
 
@@ -53,6 +53,16 @@ urlpatterns = [
         "<uuid:workspace_id>/<uuid:account_id>/retry-webhooks/",
         views.retry_webhooks,
         name="retry_webhooks",
+    ),
+    path(
+        "<uuid:workspace_id>/<uuid:account_id>/discord/",
+        discord_views.discord_channel_settings,
+        name="discord_channel",
+    ),
+    path(
+        "<uuid:workspace_id>/<uuid:account_id>/discord/test/",
+        discord_views.discord_send_test,
+        name="discord_send_test",
     ),
     path(
         "<uuid:workspace_id>/<uuid:account_id>/disconnect/",
