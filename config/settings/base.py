@@ -749,6 +749,9 @@ OAUTH2_PROVIDER = {
     "REFRESH_TOKEN_EXPIRE_SECONDS": 30 * 24 * 60 * 60,
     "AUTHORIZATION_CODE_EXPIRE_SECONDS": 600,
     "ROTATE_REFRESH_TOKEN": True,
+    # Honor a rotated refresh token briefly so a client that retries (or races)
+    # with the same token is not signed out — django-oauth-toolkit defaults to 0.
+    "REFRESH_TOKEN_GRACE_PERIOD_SECONDS": 300,
     "REQUEST_APPROVAL_PROMPT": "auto",
     # Claude's OAuth callback is always https; reject non-TLS redirect URIs.
     "ALLOWED_REDIRECT_URI_SCHEMES": ["https"],

@@ -6,15 +6,21 @@ discovery documents, and the S256-only PKCE enforcement.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import secrets
+from datetime import timedelta
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 REGISTER_URL = "/oauth/register"
 AS_META_URL = "/.well-known/oauth-authorization-server"
 PR_META_URL = "/.well-known/oauth-protected-resource"
 PR_META_MCP_URL = "/.well-known/oauth-protected-resource/api/v1/mcp"
+TOKEN_URL = "/oauth/token/"
 CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 
 
@@ -147,3 +153,78 @@ class TestS256PkceEnforcement:
             "client-id",
             _FakeOAuthRequest(code_challenge_method="S256"),
         ) in (True, False)
+
+
+def _pkce_verifier_and_challenge() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def _mint_refresh_token_via_authorization_code(user) -> tuple[Client, str, str]:
+    """Return ``(client, client_id, refresh_token)`` from a one-time code exchange."""
+    from oauth2_provider.models import get_application_model, get_grant_model
+
+    application_model = get_application_model()
+    grant_model = get_grant_model()
+    app = application_model.objects.create(
+        name="Claude",
+        client_type=application_model.CLIENT_PUBLIC,
+        authorization_grant_type=application_model.GRANT_AUTHORIZATION_CODE,
+        redirect_uris=CLAUDE_REDIRECT,
+    )
+    verifier, challenge = _pkce_verifier_and_challenge()
+    auth_code = secrets.token_urlsafe(32)
+    grant_model.objects.create(
+        user=user,
+        code=auth_code,
+        application=app,
+        expires=timezone.now() + timedelta(minutes=5),
+        redirect_uri=CLAUDE_REDIRECT,
+        scope="mcp",
+        code_challenge=challenge,
+        code_challenge_method=grant_model.CODE_CHALLENGE_S256,
+    )
+    client = Client()
+    exchange = client.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "authorization_code",
+            "code": auth_code,
+            "redirect_uri": CLAUDE_REDIRECT,
+            "client_id": app.client_id,
+            "code_verifier": verifier,
+        },
+    )
+    assert exchange.status_code == 200, exchange.content
+    body = exchange.json()
+    assert body.get("refresh_token")
+    return client, app.client_id, body["refresh_token"]
+
+
+def _refresh_access_token(client: Client, client_id: str, refresh_token: str):
+    return client.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client_id,
+        },
+    )
+
+
+@pytest.mark.django_db
+class TestRefreshTokenGracePeriod:
+    def test_second_refresh_with_same_token_succeeds_within_grace_period(self, user):
+        client, client_id, refresh_token = _mint_refresh_token_via_authorization_code(user)
+
+        first = _refresh_access_token(client, client_id, refresh_token)
+        assert first.status_code == 200, first.content
+        assert first.json().get("refresh_token")
+        assert first.json()["refresh_token"] != refresh_token
+
+        # Client retries with the previous refresh token (lost response / concurrent refresh).
+        second = _refresh_access_token(client, client_id, refresh_token)
+        assert second.status_code == 200, second.content
+        assert second.json().get("access_token")
