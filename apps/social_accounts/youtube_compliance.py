@@ -5,8 +5,9 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from background_task import background
+from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Max, OuterRef, Q, Subquery
+from django.db.models import F, Max, Min, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.common import quota
@@ -18,6 +19,13 @@ logger = logging.getLogger(__name__)
 REFRESH_DAYS = 25
 DELETE_DAYS = 29
 HISTORY_DAYS = 180
+# A stored comment may be re-read once its last read is this old, in full
+# batches of 50 and only while the day's YOUTUBE_RECHECK_DAILY_UNITS last.
+# Comments imported or refreshed on one day all fall due on one day, 25 days
+# later: on 2026-12-30 that was 74,000 of them, about 1,500 units in one
+# afternoon, and the project's quota was gone 12 hours early. Reading them ahead
+# a little every day spreads such a lump; REFRESH_DAYS stays the backstop.
+COMMENT_EARLY_DAYS = 7
 # A stored video copy is re-read once its last confirmation is this old: well
 # inside DELETE_DAYS, so one missed day (a spent quota, an outage) never costs
 # the copy. Each re-read is a ``videos.list`` unit per 50 ids, from the Data API
@@ -300,12 +308,75 @@ def _delete_expired(account, now):
     )
 
 
+def _refresh_comments(account, provider, token, messages, confirmed, now, enforce):
+    """Re-read stored comments. ``False`` when the connection changed meanwhile.
+
+    One stats call per 50 of their videos comes first: a deleted video's comments
+    then go in one step, where ``get_comments_by_id`` would bisect each batch of
+    missing ids into up to 99 calls. Videos found are added to ``confirmed``.
+    """
+    from apps.inbox.models import InboxMessage
+
+    def lock_connection():
+        return (
+            SocialAccount.objects.select_for_update()
+            .filter(pk=account.pk, youtube_data_generation=account.youtube_data_generation)
+            .exists()
+        )
+
+    unconfirmed = sorted({m.extra.get("video_id") for m in messages if m.extra.get("video_id")} - confirmed)
+    gone = set()
+    for offset in range(0, len(unconfirmed), 50):
+        batch_ids = unconfirmed[offset : offset + 50]
+        found = provider.get_post_metrics_batch(token, batch_ids)
+        gone.update(v for v in batch_ids if v not in found)
+    confirmed.update(v for v in unconfirmed if v not in gone)
+    if gone:
+        with transaction.atomic():
+            if not lock_connection():
+                return False
+            if enforce:
+                delete_comments(InboxMessage.objects.filter(social_account=account, extra__video_id__in=gone))
+        messages = [m for m in messages if m.extra.get("video_id") not in gone]
+    for offset in range(0, len(messages), 50):
+        batch = messages[offset : offset + 50]
+        refreshed = provider.get_comments_by_id(token, [m.platform_message_id for m in batch])
+        with transaction.atomic():
+            if not lock_connection():
+                return False
+            for message in batch:
+                snippet = refreshed.get(message.platform_message_id)
+                if snippet is None:
+                    if enforce:
+                        delete_comments(InboxMessage.objects.filter(pk=message.pk))
+                    continue
+                delete_notification_copies(InboxMessage.objects.filter(pk=message.pk))
+                extra = {
+                    "video_id": snippet.get("videoId", message.extra.get("video_id", "")),
+                    "parent_id": snippet.get("parentId", ""),
+                }
+                # Our own mark, not YouTube's data: without it the overdue
+                # alert goes out again after every refresh.
+                if "sla_notified" in message.extra:
+                    extra["sla_notified"] = message.extra["sla_notified"]
+                InboxMessage.objects.filter(pk=message.pk).update(
+                    body=snippet.get("textOriginal", snippet.get("textDisplay", "")),
+                    sender_name=snippet.get("authorDisplayName", ""),
+                    sender_handle=(snippet.get("authorChannelId") or {}).get("value", ""),
+                    sender_avatar_url=snippet.get("authorProfileImageUrl", ""),
+                    api_refreshed_at=now,
+                    extra=extra,
+                )
+    return True
+
+
 def check_connection(account, *, provider=None, now=None, enforce=True):
     from apps.analytics.tasks import _resolve_provider, _write_post_metrics_snapshot
     from apps.composer.models import PlatformPost
     from apps.inbox.models import InboxMessage
 
     now = now or timezone.now()
+    units_before = quota.units_spent_by(provider)
     try:
         provider = provider or _resolve_provider(account)
         key = quota.credential_key(provider.credentials)
@@ -411,60 +482,38 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
                             now.date(),
                             youtube_generation=account.youtube_data_generation,
                         )
+        comments = InboxMessage.objects.filter(social_account=account)
         due = list(
-            InboxMessage.objects.filter(social_account=account).filter(
+            comments.filter(
                 Q(api_refreshed_at__lte=now - timedelta(days=REFRESH_DAYS)) | Q(api_refreshed_at__isnull=True)
             )
         )
-        # One ``videos.list`` per 50 videos of the due comments, before reading
-        # those comments one batch at a time: a deleted video's comments then
-        # go in one call, where ``get_comments_by_id`` would bisect each batch
-        # of missing ids into up to 99 calls.
-        unconfirmed = sorted({m.extra.get("video_id") for m in due if m.extra.get("video_id")} - confirmed)
-        gone = set()
-        for offset in range(0, len(unconfirmed), 50):
-            batch_ids = unconfirmed[offset : offset + 50]
-            found = provider.get_post_metrics_batch(token, batch_ids)
-            gone.update(v for v in batch_ids if v not in found)
-        if gone:
-            with transaction.atomic():
-                if (
-                    not SocialAccount.objects.select_for_update()
-                    .filter(pk=account.pk, youtube_data_generation=account.youtube_data_generation)
-                    .exists()
-                ):
-                    return
-                if enforce:
-                    delete_comments(InboxMessage.objects.filter(social_account=account, extra__video_id__in=gone))
-            due = [m for m in due if m.extra.get("video_id") not in gone]
-        for offset in range(0, len(due), 50):
-            batch = due[offset : offset + 50]
-            refreshed = provider.get_comments_by_id(token, [m.platform_message_id for m in batch])
-            with transaction.atomic():
-                if (
-                    not SocialAccount.objects.select_for_update()
-                    .filter(pk=account.pk, youtube_data_generation=account.youtube_data_generation)
-                    .exists()
-                ):
-                    return
-                for message in batch:
-                    snippet = refreshed.get(message.platform_message_id)
-                    if snippet is None:
-                        if enforce:
-                            delete_comments(InboxMessage.objects.filter(pk=message.pk))
-                    else:
-                        delete_notification_copies(InboxMessage.objects.filter(pk=message.pk))
-                        InboxMessage.objects.filter(pk=message.pk).update(
-                            body=snippet.get("textOriginal", snippet.get("textDisplay", "")),
-                            sender_name=snippet.get("authorDisplayName", ""),
-                            sender_handle=(snippet.get("authorChannelId") or {}).get("value", ""),
-                            sender_avatar_url=snippet.get("authorProfileImageUrl", ""),
-                            api_refreshed_at=now,
-                            extra={
-                                "video_id": snippet.get("videoId", message.extra.get("video_id", "")),
-                                "parent_id": snippet.get("parentId", ""),
-                            },
-                        )
+
+        def early_batches_left():
+            spent = quota.spent_today("youtube", key, "compliance") + quota.units_spent_by(provider) - units_before
+            return max(0, settings.YOUTUBE_RECHECK_DAILY_UNITS - spent)
+
+        # Oldest first: early comments fill the last due batch for free, and the
+        # rest come in whole batches only (see COMMENT_EARLY_DAYS).
+        spare = -len(due) % 50
+        early = list(
+            comments.filter(
+                api_refreshed_at__gt=now - timedelta(days=REFRESH_DAYS),
+                api_refreshed_at__lte=now - timedelta(days=COMMENT_EARLY_DAYS),
+            ).order_by("api_refreshed_at", "pk")[: spare + 50 * early_batches_left()]
+        )
+        # The due comments first and complete, so nothing that goes wrong with an
+        # early batch can cost one of them its refresh.
+        if not _refresh_comments(account, provider, token, due + early[:spare], confirmed, now, enforce):
+            return
+        for offset in range(spare, len(early), 50):
+            batch = early[offset : offset + 50]
+            # Counted again each time: one missing id can split a batch into
+            # many calls.
+            if len(batch) < 50 or not early_batches_left():
+                break
+            if not _refresh_comments(account, provider, token, batch, confirmed, now, enforce):
+                return
     except Exception as exc:
         if permanent_grant_rejection(exc):
             purge_connection(account, check_generation=True)
@@ -474,6 +523,8 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
         if isinstance(exc, ChannelNotAuthorizedError):
             _mark_channel_unavailable(account)
         logger.warning("YouTube verification deferred for %s (%s)", account.pk, type(exc).__name__)
+    finally:
+        quota.book_units_since("youtube", provider, "compliance", units_before)
     # A failed attempt is never a successful verification timestamp.
     if not enforce:
         return
@@ -496,10 +547,13 @@ def check_connection(account, *, provider=None, now=None, enforce=True):
 @background(schedule=0, queue="youtube-compliance")
 def enforce_youtube_retention():
     """Daily, every status, idempotent; safe to rerun after a partial failure."""
-    from django.conf import settings
-
     if not settings.YOUTUBE_COMPLIANCE_ENFORCEMENT:
         logger.info("YouTube enforcement awaiting staging dry-run review")
         return
-    for account in SocialAccount.objects.filter(platform="youtube").iterator():
+    # Oldest comments first: the early refreshes stop at a daily limit, and the
+    # channels closest to a deadline should get them.
+    accounts = SocialAccount.objects.filter(platform="youtube").annotate(
+        oldest_comment=Min("inbox_messages__api_refreshed_at")
+    )
+    for account in accounts.order_by(F("oldest_comment").asc(nulls_last=True), "pk").iterator():
         check_connection(account)

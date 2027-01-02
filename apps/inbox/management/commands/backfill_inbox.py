@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from apps.common import quota
 from apps.inbox.tasks import InboxSyncEngine, _related_post_key, resolve_related_posts, youtube_message_kwargs
 from apps.social_accounts.models import SocialAccount
 from providers import get_provider
@@ -79,7 +80,8 @@ class Command(BaseCommand):
                     kwargs = dict(base_kwargs)
                     if page_token:
                         kwargs["page_token"] = page_token
-                    messages = provider.get_messages(access_token=account.oauth_access_token, **kwargs)
+                    with quota.booked_spend(account.platform, provider, "backfill"):
+                        messages = provider.get_messages(access_token=account.oauth_access_token, **kwargs)
                     related_posts = resolve_related_posts(account, messages)
                     for msg in messages:
                         # Backfill is explicit history seeding — never notify.

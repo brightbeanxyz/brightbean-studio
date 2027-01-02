@@ -137,10 +137,11 @@ class ProviderQuotaSpend(models.Model):
 
     YouTube's Data API grants a daily budget to the Google Cloud project behind
     the OAuth client: every channel of the deployment, and publishing, the
-    inbox, analytics and compliance checks all draw on it. Booking what the inbox
-    spends lets it stop at its own share (``INBOX_YOUTUBE_DAILY_UNITS``) instead
-    of polling until Google refuses, after which thumbnails and checks fail
-    until the reset too.
+    inbox, analytics and compliance checks all draw on it. Booking what each
+    spends lets the inbox stop at its own share (``INBOX_YOUTUBE_DAILY_UNITS``)
+    and early comment refreshes at theirs (``YOUTUBE_RECHECK_DAILY_UNITS``)
+    instead of asking until Google refuses, after which thumbnails and checks
+    fail until the reset too. ``quota_status --spend`` lists it.
 
     Same grain as ``ProviderQuotaBlock``: the credential, never the account.
     ``day`` is the quota day, US/Pacific, the clock Google resets on.

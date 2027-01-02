@@ -701,7 +701,10 @@ INBOX_OPEN_SYNC_MIN_SECONDS = env.int("INBOX_OPEN_SYNC_MIN_SECONDS", default=10 
 # The most Data API units routine inbox polls spend in one quota day (US/Pacific),
 # per OAuth client. Past it the routine polls wait for the reset; a poll that
 # opening the inbox starts still runs. 0 turns the cap off.
-INBOX_YOUTUBE_DAILY_UNITS = env.int("INBOX_YOUTUBE_DAILY_UNITS", default=3000)
+INBOX_YOUTUBE_DAILY_UNITS = env.int("INBOX_YOUTUBE_DAILY_UNITS", default=1000)
+# The Data API units a quota day's compliance checks may reach before they stop
+# refreshing stored comments EARLY. Comments that are due are always refreshed.
+YOUTUBE_RECHECK_DAILY_UNITS = env.int("YOUTUBE_RECHECK_DAILY_UNITS", default=300)
 
 # Webhook verification
 FACEBOOK_WEBHOOK_VERIFY_TOKEN = env("FACEBOOK_WEBHOOK_VERIFY_TOKEN", default="")

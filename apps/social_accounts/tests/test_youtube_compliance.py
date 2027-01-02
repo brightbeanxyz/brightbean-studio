@@ -193,6 +193,119 @@ def test_a_video_is_reread_only_once_its_confirmation_is_due(channel, checked_da
     assert (old.youtube_video_checked_at == now) is reread
 
 
+def _comments(channel, count, *, days, now, prefix="c"):
+    InboxMessage.objects.bulk_create(
+        InboxMessage(
+            workspace=channel.workspace,
+            social_account=channel,
+            platform_message_id=f"{prefix}{n:03d}",
+            body="API copy",
+            received_at=now - timedelta(days=200),
+            api_refreshed_at=now - timedelta(days=days),
+            extra={"video_id": "old-video"},
+        )
+        for n in range(count)
+    )
+
+
+def _answering(channel, *, units=1):
+    """A provider that knows every comment, and counts its units as the real one does."""
+    provider = provider_for(channel)
+    provider.data_units_spent = 0
+    provider.get_post_metrics_batch.return_value = {"old-video": PostMetrics()}
+
+    def answer(token, ids):
+        provider.data_units_spent += units
+        return {i: {"textOriginal": "Current", "videoId": "old-video"} for i in ids}
+
+    provider.get_comments_by_id.side_effect = answer
+    return provider
+
+
+def test_comments_are_refreshed_early_in_whole_batches_until_the_daily_limit(channel, settings):
+    settings.YOUTUBE_RECHECK_DAILY_UNITS = 2
+    now = timezone.now()
+    _comments(channel, 160, days=10, now=now)
+    provider = _answering(channel)
+    check_connection(channel, provider=provider, now=now)
+    assert [len(call.args[1]) for call in provider.get_comments_by_id.call_args_list] == [50, 50]
+    # The same day's next check has no room left; the units are booked.
+    check_connection(channel, provider=provider, now=now)
+    assert provider.get_comments_by_id.call_count == 2
+
+
+def test_an_early_batch_that_splits_into_many_calls_stops_the_rest(channel, settings):
+    settings.YOUTUBE_RECHECK_DAILY_UNITS = 20
+    now = timezone.now()
+    _comments(channel, 150, days=10, now=now)
+    provider = _answering(channel, units=99)
+    check_connection(channel, provider=provider, now=now)
+    assert provider.get_comments_by_id.call_count == 1
+
+
+def test_due_comments_are_refreshed_past_the_daily_limit_and_filled_with_early_ones(channel, settings):
+    settings.YOUTUBE_RECHECK_DAILY_UNITS = 0
+    now = timezone.now()
+    _comments(channel, 60, days=25, now=now, prefix="due")
+    _comments(channel, 100, days=10, now=now, prefix="early")
+    provider = _answering(channel)
+    check_connection(channel, provider=provider, now=now)
+    assert [len(call.args[1]) for call in provider.get_comments_by_id.call_args_list] == [50, 50]
+    stale = InboxMessage.objects.filter(api_refreshed_at__lt=now)
+    assert stale.count() == 60
+    assert not stale.filter(platform_message_id__startswith="due").exists()
+
+
+def test_a_failing_early_batch_never_costs_a_due_comment_its_refresh(channel):
+    now = timezone.now()
+    _comments(channel, 10, days=25, now=now, prefix="due")
+    _comments(channel, 40, days=10, now=now, prefix="fill")
+    _comments(channel, 50, days=9, now=now, prefix="early")
+    InboxMessage.objects.filter(platform_message_id__startswith="early").update(extra={"video_id": "other-video"})
+    provider = _answering(channel)
+
+    def stats(token, ids):
+        if "other-video" in ids:
+            raise RuntimeError("YouTube is down")
+        return {i: PostMetrics() for i in ids}
+
+    provider.get_post_metrics_batch.side_effect = stats
+    check_connection(channel, provider=provider, now=now)
+    assert not InboxMessage.objects.filter(platform_message_id__startswith="due", api_refreshed_at__lt=now).exists()
+
+
+def test_a_refresh_keeps_the_overdue_alert_mark(channel):
+    now = timezone.now()
+    _comments(channel, 1, days=25, now=now)
+    InboxMessage.objects.update(extra={"video_id": "old-video", "sla_notified": True})
+    check_connection(channel, provider=_answering(channel), now=now)
+    message = InboxMessage.objects.get()
+    assert message.api_refreshed_at == now
+    assert message.extra["sla_notified"] is True
+
+
+def test_a_few_early_comments_never_buy_a_call(channel):
+    now = timezone.now()
+    _comments(channel, 49, days=10, now=now)
+    provider = _answering(channel)
+    check_connection(channel, provider=provider, now=now)
+    provider.get_comments_by_id.assert_not_called()
+
+
+def test_the_daily_run_starts_with_the_oldest_comments(channel, settings):
+    settings.YOUTUBE_COMPLIANCE_ENFORCEMENT = True
+    now = timezone.now()
+    older, silent = (
+        SocialAccount.objects.create(workspace=channel.workspace, platform="youtube", account_platform_id=name)
+        for name in ("older", "silent")
+    )
+    _comments(channel, 1, days=5, now=now)
+    _comments(older, 1, days=20, now=now)
+    with patch("apps.social_accounts.youtube_compliance.check_connection") as check:
+        enforce_youtube_retention.now()
+    assert [call.args[0].pk for call in check.call_args_list] == [older.pk, channel.pk, silent.pk]
+
+
 def test_due_video_brings_nearly_due_videos_into_the_same_call(channel):
     now = timezone.now()
     ages = {"due": 21, "nearly": 16, "fresh": 3}

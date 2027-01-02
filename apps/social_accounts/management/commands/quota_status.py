@@ -11,14 +11,19 @@ This answers which one it is::
 
     python manage.py quota_status
     python manage.py quota_status --all      # include windows that have passed
+    python manage.py quota_status --spend 7  # units booked per quota day and use
 
 Read-only.
 """
 
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand
+from django.db.models import Sum
 from django.utils import timezone
 
-from apps.analytics.models import ProviderQuotaBlock
+from apps.analytics.models import ProviderQuotaBlock, ProviderQuotaSpend
+from apps.common.quota import google_quota_day
 
 
 class Command(BaseCommand):
@@ -30,8 +35,35 @@ class Command(BaseCommand):
             action="store_true",
             help="Also show blocks whose window has already passed.",
         )
+        parser.add_argument(
+            "--spend",
+            type=int,
+            metavar="DAYS",
+            help="Instead, show the units booked in the last DAYS quota days (US/Pacific), per use.",
+        )
+
+    def _show_spend(self, days):
+        since = google_quota_day() - timedelta(days=days - 1)
+        rows = (
+            ProviderQuotaSpend.objects.filter(day__gte=since)
+            .values("day", "platform", "consumer")
+            .annotate(total=Sum("units"))
+            .order_by("-day", "platform", "-total")
+        )
+        if not rows:
+            self.stdout.write(f"No quota units booked since {since}.")
+            return
+        day = None
+        for row in rows:
+            if row["day"] != day:
+                day = row["day"]
+                self.stdout.write(f"{day}")
+            self.stdout.write(f"  {row['platform']:<10} {row['consumer']:<12} {row['total']:>6}")
 
     def handle(self, *args, **options):
+        if options["spend"]:
+            self._show_spend(options["spend"])
+            return
         now = timezone.now()
         blocks = ProviderQuotaBlock.objects.all().order_by("platform", "quota_scope")
         if not options["all"]:

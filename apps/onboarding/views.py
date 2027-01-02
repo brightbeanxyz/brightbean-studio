@@ -23,6 +23,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_ratelimit.decorators import ratelimit
 
+from apps.common import quota
 from apps.common.mail import transactional
 from apps.credentials.models import PlatformCredential
 from apps.members.decorators import require_permission
@@ -528,7 +529,8 @@ def connection_oauth_callback(request, platform):
             return redirect("onboarding:connection_page", token=token)
 
         # Standard single-account flow
-        profile = provider.get_profile(tokens.access_token)
+        with quota.booked_spend(platform, provider, "connect"):
+            profile = provider.get_profile(tokens.access_token)
         account = _create_or_update_account(
             workspace_id=workspace_id,
             platform=platform,

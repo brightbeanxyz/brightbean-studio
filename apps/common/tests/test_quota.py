@@ -15,16 +15,18 @@ trains everyone to ignore it.
 
 import logging
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
 
 from apps.common.quota import (
+    booked_spend,
     credential_key,
     quota_blocked_until,
     read_scope,
     scopes_for,
+    spent_today,
     trip_from_exception,
     trip_quota_block,
 )
@@ -222,3 +224,32 @@ class TestYouTubeUploadBucket:
         """Nothing that polls or syncs may read the upload bucket's block."""
         assert "upload" not in scopes_for("youtube")
         assert read_scope("youtube") != "upload"
+
+
+@pytest.mark.django_db
+class TestBookedSpend:
+    @staticmethod
+    def _provider(units=0):
+        provider = MagicMock(credentials={"client_id": "shared"})
+        provider.data_units_spent = units
+        return provider
+
+    def test_books_only_what_the_block_spent_also_when_it_raises(self):
+        provider = self._provider(units=7)
+        with pytest.raises(ValueError), booked_spend("youtube", provider, "publish"):
+            provider.data_units_spent += 50
+            raise ValueError
+
+        assert spent_today("youtube", credential_key({"client_id": "shared"}), "publish") == 50
+
+    def test_a_provider_without_a_shared_budget_books_nothing(self):
+        with booked_spend("tiktok", MagicMock(credentials={"client_id": "shared"}), "publish"):
+            pass
+
+        assert spent_today("tiktok", credential_key({"client_id": "shared"}), "publish") == 0
+
+    def test_a_failed_booking_never_fails_the_work(self):
+        provider = self._provider()
+        broken = patch("apps.common.quota.book_spend", side_effect=RuntimeError("db"))
+        with broken, booked_spend("youtube", provider, "reply"):
+            provider.data_units_spent += 50

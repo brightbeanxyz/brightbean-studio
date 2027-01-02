@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from providers.exceptions import APIError, QuotaExceededError, RateLimitError, TokenExpiredError
@@ -330,6 +331,34 @@ class TestErrorClassification:
 
         assert exc.quota_scope == "data"
 
+    def test_batch_stats_quota_uses_its_own_scope(self):
+        exc = YouTubeProvider()._error_for_response(
+            self._error(403, self._QUOTA_BODY, url=f"{API_BASE}/videos:batchGetStats?part=statistics&id=a")
+        )
+
+        assert exc.quota_scope == "stats"
+
+    @pytest.mark.parametrize(
+        "method,url,units",
+        [
+            ("GET", f"{API_BASE}/commentThreads", 1),
+            ("POST", f"{API_BASE}/comments", 50),
+            ("POST", f"{UPLOAD_BASE}/thumbnails/set", 50),
+            # Buckets of their own, and Google's sign-in hosts: free here.
+            ("GET", f"{API_BASE}/videos:batchGetStats", 0),
+            ("POST", f"{UPLOAD_BASE}/videos", 0),
+            ("GET", f"{ANALYTICS_BASE}/reports", 0),
+            ("POST", "https://oauth2.googleapis.com/token", 0),
+        ],
+    )
+    def test_counts_what_each_request_spends_of_the_regular_pool(self, method, url, units):
+        provider = YouTubeProvider()
+        refused = patch("providers.base.SocialProvider._request", side_effect=APIError("refused", status_code=403))
+        with refused, pytest.raises(APIError):
+            provider._request(method, url)
+
+        assert provider.data_units_spent == units
+
     def test_rate_limit_exceeded_gets_a_short_cooldown_not_a_day(self):
         """A per-second throttle must not cost the rest of the day's syncing."""
         body = {"error": {"code": 403, "errors": [{"reason": "rateLimitExceeded"}]}}
@@ -462,6 +491,65 @@ class TestGetPostMetricsBatch:
         result = YouTubeProvider().get_post_metrics_batch("tok", ["a", "deleted"])
 
         assert "deleted" not in result
+
+    @patch.object(YouTubeProvider, "_request")
+    def test_counts_come_from_the_batch_stats_bucket(self, mock_request):
+        mock_request.return_value = _make_response(self._items(["a"]))
+
+        YouTubeProvider().get_post_metrics_batch("tok", ["a"])
+
+        assert mock_request.call_args.args[1] == f"{API_BASE}/videos:batchGetStats"
+
+    @patch.object(YouTubeProvider, "_request")
+    @pytest.mark.parametrize("answer", [[], [{"id": "private"}]])
+    def test_an_unanswered_id_is_asked_again_before_it_is_missing(self, mock_request, answer):
+        """Compliance deletes a missing video's post: a private one must not look missing."""
+
+        def respond(method, url, **kw):
+            if url.endswith(":batchGetStats"):
+                return _make_response({"items": self._items(["a"])["items"] + answer})
+            return _make_response(self._items([i for i in kw["params"]["id"].split(",") if i != "deleted"]))
+
+        mock_request.side_effect = respond
+
+        result = YouTubeProvider().get_post_metrics_batch("tok", ["a", "private", "deleted"])
+
+        assert set(result) == {"a", "private"}
+        assert mock_request.call_args.args[1] == f"{API_BASE}/videos"
+        assert mock_request.call_args.kwargs["params"]["id"] == "private,deleted"
+
+    @patch.object(YouTubeProvider, "_request")
+    def test_a_batch_call_that_times_out_falls_back_to_videos_list(self, mock_request):
+        def answer(method, url, **kwargs):
+            if url.endswith(":batchGetStats"):
+                raise httpx.ReadTimeout("slow")
+            return MagicMock(json=lambda: {"items": [{"id": "a", "statistics": {"viewCount": "1"}}]})
+
+        mock_request.side_effect = answer
+        assert set(YouTubeProvider().get_post_metrics_batch("tok", ["a"])) == {"a"}
+
+    @patch.object(YouTubeProvider, "_request")
+    def test_a_refused_batch_call_falls_back_to_videos_list(self, mock_request):
+        def respond(method, url, **kw):
+            if url.endswith(":batchGetStats"):
+                raise QuotaExceededError("spent", quota_scope="stats", status_code=403)
+            return _make_response(self._items(["a"]))
+
+        mock_request.side_effect = respond
+
+        assert set(YouTubeProvider().get_post_metrics_batch("tok", ["a"])) == {"a"}
+
+    @patch.object(YouTubeProvider, "_request")
+    def test_a_refused_second_look_is_an_error_not_a_missing_video(self, mock_request):
+        def respond(method, url, **kw):
+            if url.endswith(":batchGetStats"):
+                return _make_response({"items": []})
+            raise QuotaExceededError("spent", quota_scope="data", status_code=403)
+
+        mock_request.side_effect = respond
+
+        with pytest.raises(QuotaExceededError):
+            YouTubeProvider().get_post_metrics_batch("tok", ["a"])
 
     @patch.object(YouTubeProvider, "_request")
     def test_empty_input_makes_no_request(self, mock_request):

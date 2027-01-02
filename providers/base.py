@@ -66,6 +66,11 @@ class SocialProvider(ABC):
     # unit of work via :meth:`reset_quota_counter`.
     last_call_quota_units: int = 0
 
+    # Every unit of the platform's shared daily budget this instance has spent,
+    # counted at the request itself and never reset. ``apps.common.quota``'s
+    # ``booked_spend`` reads it before and after a piece of work.
+    data_units_spent: int = 0
+
     def __init__(self, credentials: dict | None = None):
         self.credentials = credentials or {}
 

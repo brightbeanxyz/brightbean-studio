@@ -31,6 +31,7 @@ from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from apps.common import quota
 from apps.common.db import in_worker_thread, release_idle_connection
 from apps.common.worker import SHUTDOWN_REQUESTED
 from apps.composer.models import PlatformPost
@@ -942,7 +943,8 @@ class PublishEngine:
                 post_type.value,
                 len(media_files),
             )
-            result = provider.publish_post(access_token, content)
+            with quota.booked_spend(platform, provider, "publish"):
+                result = provider.publish_post(access_token, content)
             return {
                 "success": True,
                 "platform_post_id": result.platform_post_id,
@@ -1718,11 +1720,12 @@ def _post_first_comment_task(platform_post_id):
             return
 
     try:
-        result = provider.publish_comment(
-            access_token=access_token,
-            post_id=platform_post.platform_post_id,
-            text=comment_text,
-        )
+        with quota.booked_spend(account.platform, provider, "publish"):
+            result = provider.publish_comment(
+                access_token=access_token,
+                post_id=platform_post.platform_post_id,
+                text=comment_text,
+            )
     except NotImplementedError:
         logger.info("First comment not supported for %s", account.platform)
         return
