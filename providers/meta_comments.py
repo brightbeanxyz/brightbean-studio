@@ -17,6 +17,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
+from .exceptions import APIError
 from .types import InboxMessage
 
 logger = logging.getLogger(__name__)
@@ -202,6 +203,47 @@ def resolve_comment_reply_target(comment_id: str, extra: dict | None = None) -> 
     if parent_id not in not_a_parent:
         return parent_id, "replies"
     return str(comment_id), "replies"
+
+
+def set_instagram_comment_hidden(
+    request, *, platform: str, api_base: str, access_token: str, comment_id: str, hidden: bool
+) -> None:
+    """Hide or unhide a comment. Reversible, unlike deleting it."""
+    resp = request(
+        "POST",
+        f"{api_base}/{_require_comment_id(comment_id, platform)}",
+        access_token=access_token,
+        params={"hide": "true" if hidden else "false"},
+    )
+    _require_success(resp, platform)
+
+
+def delete_instagram_comment(request, *, platform: str, api_base: str, access_token: str, comment_id: str) -> None:
+    """Delete a comment. Graph has no undo for this."""
+    resp = request(
+        "DELETE",
+        f"{api_base}/{_require_comment_id(comment_id, platform)}",
+        access_token=access_token,
+    )
+    _require_success(resp, platform)
+
+
+def _require_comment_id(comment_id: str, platform: str) -> str:
+    """Refuse anything but a bare Graph id, so the call can only address one object."""
+    value = str(comment_id or "")
+    if not (value.isascii() and value.isdigit()):
+        raise APIError("The comment has no valid platform ID.", platform=platform, retryable=False)
+    return value
+
+
+def _require_success(resp, platform: str) -> None:
+    """Only an explicit ``success: true`` counts; the inbox records what this confirms."""
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or data.get("success") is not True:
+        raise APIError("The platform did not confirm the change.", platform=platform)
 
 
 def fetch_instagram_comments(
